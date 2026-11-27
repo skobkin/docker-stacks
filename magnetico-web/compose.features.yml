@@ -1,6 +1,102 @@
-services:
-  default: {}
+# Per-service variants: Traefik labels and published ports belong to each container
+# (web and ingest differ in router rule and port), while all routers share one
+# TRAEFIK_HOST, entrypoint and access policy. The CLI variants attach networks only.
 
-  databases:
+services:
+  # --- web UI and API ---------------------------------------------------------
+
+  web_default:
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${WEB_BIND_PORT:-8080}:8080/tcp'
+
+  web_databases:
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${WEB_BIND_PORT:-8080}:8080/tcp'
     networks:
+      - default
+      - databases
+
+  web_traefik:
+    networks:
+      - default
+      - traefik
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: '${TRAEFIK_NETWORK:-traefik}'
+      traefik.http.routers.magnetico-web.rule: 'Host(`${TRAEFIK_HOST}`)'
+      traefik.http.routers.magnetico-web.entrypoints: '${TRAEFIK_ENTRYPOINT:-websecure}'
+      traefik.http.routers.magnetico-web.middlewares: '${TRAEFIK_ACCESS_POLICY:-default-access@file}'
+      traefik.http.routers.magnetico-web.service: 'magnetico-web'
+      traefik.http.services.magnetico-web.loadbalancer.server.port: '8080'
+
+  web_traefik_databases:
+    networks:
+      - default
+      - traefik
+      - databases
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: '${TRAEFIK_NETWORK:-traefik}'
+      traefik.http.routers.magnetico-web.rule: 'Host(`${TRAEFIK_HOST}`)'
+      traefik.http.routers.magnetico-web.entrypoints: '${TRAEFIK_ENTRYPOINT:-websecure}'
+      traefik.http.routers.magnetico-web.middlewares: '${TRAEFIK_ACCESS_POLICY:-default-access@file}'
+      traefik.http.routers.magnetico-web.service: 'magnetico-web'
+      traefik.http.services.magnetico-web.loadbalancer.server.port: '8080'
+
+  # --- ingest (crawler delivery API, same host under /api/ingest/v1) ----------
+
+  ingest_default:
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${INGEST_BIND_PORT:-8081}:8081/tcp'
+
+  ingest_databases:
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${INGEST_BIND_PORT:-8081}:8081/tcp'
+    networks:
+      - default
+      - databases
+
+  ingest_traefik:
+    networks:
+      - default
+      - traefik
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: '${TRAEFIK_NETWORK:-traefik}'
+      traefik.http.routers.magnetico-ingest.rule: 'Host(`${TRAEFIK_HOST}`) && PathPrefix(`/api/ingest/v1`)'
+      traefik.http.routers.magnetico-ingest.priority: '100'
+      traefik.http.routers.magnetico-ingest.entrypoints: '${TRAEFIK_ENTRYPOINT:-websecure}'
+      traefik.http.routers.magnetico-ingest.middlewares: '${TRAEFIK_ACCESS_POLICY:-default-access@file}'
+      traefik.http.routers.magnetico-ingest.service: 'magnetico-ingest'
+      traefik.http.services.magnetico-ingest.loadbalancer.server.port: '8081'
+
+  ingest_traefik_databases:
+    networks:
+      - default
+      - traefik
+      - databases
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: '${TRAEFIK_NETWORK:-traefik}'
+      traefik.http.routers.magnetico-ingest.rule: 'Host(`${TRAEFIK_HOST}`) && PathPrefix(`/api/ingest/v1`)'
+      traefik.http.routers.magnetico-ingest.priority: '100'
+      traefik.http.routers.magnetico-ingest.entrypoints: '${TRAEFIK_ENTRYPOINT:-websecure}'
+      traefik.http.routers.magnetico-ingest.middlewares: '${TRAEFIK_ACCESS_POLICY:-default-access@file}'
+      traefik.http.routers.magnetico-ingest.service: 'magnetico-ingest'
+      traefik.http.services.magnetico-ingest.loadbalancer.server.port: '8081'
+
+  # --- one-off CLI (no ports, no Traefik labels) ------------------------------
+
+  cli_default: {}
+
+  cli_databases:
+    networks:
+      - default
+      - databases
+
+  cli_traefik: {}
+
+  cli_traefik_databases:
+    networks:
+      - default
       - databases

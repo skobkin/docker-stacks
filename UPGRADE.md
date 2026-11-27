@@ -1,3 +1,31 @@
+## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
+
+### Affected stacks
+
+- `magnetico-web`
+- `magneticod` (removed)
+- `magnetico-web-crawler` (new, replaces `magneticod`)
+
+### Explanation
+
+magnetico-web 0.8.0 replaces the PHP/Symfony application and the separate boramalper `magneticod` crawler. It is a single Go binary in the `skobkin/magnetico-web` image, with subcommands `web`, `ingest`, `crawl` and `migrate`. Torrents are stored in a **new database in a new format**. Accounts are imported by a separate tool, and every setting is a new `MAGNETICO_*` variable. The crawler no longer touches the database: it delivers over authenticated HTTPS to the new `ingest` service, using a per-crawler token. This is a manual, partly irreversible migration; read the upstream [UPGRADE.md](https://git.skobk.in/skobkin/magnetico-web/src/branch/master/UPGRADE.md) and the migration guide it links before doing anything.
+
+Stack changes:
+
+- `magnetico-web` now runs `magnetico-web` (web UI/API) and `magnetico-ingest`, plus a manual `magnetico-cli` service for migration and administration commands.
+- It defaults to the Traefik variant: ingest is served on the same host under `/api/ingest/v1`. The localhost-bound ports are 8080 (web) and 8081 (ingest), and the web container port changed from 80 to 8080.
+- `IMAGE_VERSION` was renamed to `IMAGE_TAG`. The `logs/` directory and `HOST_USER` were dropped, and a `reports/` directory was added for migration exports.
+- `magneticod` is removed. Its replacement `magnetico-web-crawler` runs `magnetico crawl` from the same image on any host and keeps a local queue in `data/`.
+
+### Migration
+
+1. **Before updating this repository on the server**, pin the running PHP deployment to `IMAGE_VERSION=0.7.1` in `magnetico-web/.env`. Both the old and the new stack follow `latest` by default. Once a 0.8.x release moves `latest`, watchtower would otherwise pull the incompatible Go image onto the PHP stack. Until then, `latest` is still PHP, so set `IMAGE_TAG` to a Go release (for example `0.8.0-rc1`) in the new stacks.
+2. Follow the upstream migration guide (new database, `migrate torrents`, `migrate users`, verification). Run its commands with `docker compose run --rm magnetico-cli …` as described in [`magnetico-web/README.md`](./magnetico-web/README.md).
+3. Recreate `magnetico-web/.env` from the new `.env.dist`; do not carry over the old variables. The default `COMPOSE_VARIANT` is now `traefik`; use `traefik_databases`, `databases` or `default` if needed. Without Traefik, update your own reverse proxy to `127.0.0.1:8080` (web) and `127.0.0.1:8081` (ingest, under `/api/ingest/v1`).
+4. Remove the old `magnetico-web/logs/` directory, and `chown 10001:10001 magnetico-web/reports`.
+5. Stop and remove the old crawler (`docker compose down` in `magneticod/`), then delete the `magneticod/` directory with its `.env`. Its database settings have no successor.
+6. Register the new crawler with `docker compose run --rm magnetico-cli ingest crawler add <name>`. Then set up `magnetico-web-crawler/.env` from `.env.dist`, with `MAGNETICO_CRAWL_INGEST_URL=https://<magnetico-web host>` and the printed token. Run `chown 10001:10001 magnetico-web-crawler/data` and start it. The default UDP port is still `64879`, and remote crawler IPs must be allowed by the magnetico-web Traefik access policy.
+
 ## 2026-11-17 - Woodpecker agent: persistent agent config, gRPC TLS variable rename, required agent secret
 
 ### Affected stacks

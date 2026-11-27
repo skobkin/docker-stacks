@@ -1,20 +1,102 @@
+# magnetico-web - private DHT torrent search: web UI and API (`web`) and the crawler delivery endpoint (`ingest`)
+# https://git.skobk.in/skobkin/magnetico-web
+# Container guide: https://git.skobk.in/skobkin/magnetico-web/src/branch/master/docs/container.md
+
 services:
   magnetico-web:
     extends:
       file: ./compose.features.yml
-      service: "${COMPOSE_VARIANT:-default}"
-    image: 'skobkin/magnetico-web:${IMAGE_VERSION:-latest}'
+      service: "web_${COMPOSE_VARIANT:-traefik}"
+    image: 'skobkin/magnetico-web:${IMAGE_TAG:-latest}'
     container_name: 'magnetico-web'
     hostname: 'magnetico-web'
+    command: ['web']
+    env_file: .env
+    environment:
+      # Fixed: Traefik and the published port rely on it.
+      MAGNETICO_WEB_LISTEN: '0.0.0.0:8080'
+      # Soft Go heap target (upstream recommendation for a 1 GiB container).
+      GOMEMLIMIT: '${WEB_GOMEMLIMIT:-768MiB}'
     extra_hosts:
       - 'host.docker.internal:host-gateway'
-    ports:
-      - '127.0.0.1:${EXT_HTTP_PORT:-8080}:80/tcp'
+    mem_limit: '${WEB_MEM_LIMIT:-1g}'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    # MAGNETICO_WEB_SHUTDOWN_TIMEOUT defaults to 30s.
+    stop_grace_period: 45s
     restart: unless-stopped
-    user: '${HOST_USER:-0}:${HOST_USER:-0}'
-    volumes:
-      - '${LOG_PATH:-./logs}:/app/var/log'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/readyz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '${LOG_MAX_SIZE:-5m}'
+        max-file: '${LOG_MAX_FILE:-5}'
+
+  magnetico-ingest:
+    extends:
+      file: ./compose.features.yml
+      service: "ingest_${COMPOSE_VARIANT:-traefik}"
+    image: 'skobkin/magnetico-web:${IMAGE_TAG:-latest}'
+    container_name: 'magnetico-ingest'
+    hostname: 'magnetico-ingest'
+    command: ['ingest']
     env_file: .env
+    environment:
+      # Fixed: Traefik and the published port rely on it.
+      MAGNETICO_INGEST_LISTEN: '0.0.0.0:8081'
+      GOMEMLIMIT: '${INGEST_GOMEMLIMIT:-256MiB}'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    mem_limit: '${INGEST_MEM_LIMIT:-1g}'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    stop_grace_period: 60s
+    restart: unless-stopped
+    healthcheck:
+      # TCP only: ingest has no health endpoint.
+      test: ['CMD', 'nc', '-z', '127.0.0.1', '8081']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '${LOG_MAX_SIZE:-5m}'
+        max-file: '${LOG_MAX_FILE:-5}'
+
+  # One-off migration and administration commands; never started by `docker compose up`.
+  # Usage: docker compose run --rm magnetico-cli <subcommand> [args...]
+  magnetico-cli:
+    extends:
+      file: ./compose.features.yml
+      service: "cli_${COMPOSE_VARIANT:-traefik}"
+    image: 'skobkin/magnetico-web:${IMAGE_TAG:-latest}'
+    profiles:
+      - cli
+    env_file: .env
+    user: '${PUID:-10001}:${PGID:-10001}'
+    volumes:
+      # Migration reports and forensic exports (--report-json, --output, --evidence-manifest).
+      - '${HOST_REPORTS_DIR:-./reports}:/reports'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
     logging:
       driver: 'json-file'
       options:
@@ -25,3 +107,6 @@ networks:
   databases:
     external: true
     name: '${DATABASES_NETWORK:-databases}'
+  traefik:
+    external: true
+    name: '${TRAEFIK_NETWORK:-traefik}'

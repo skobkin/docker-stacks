@@ -68,8 +68,9 @@ This document tracks all exposed ports across Docker stacks to prevent conflicts
 | lidarr                  | lidarr            | varies              | 8686           | ✅       | TCP      | Music management                    |
 | llama-swap              | llama-swap        | 8011                | 8080           | ✅       | TCP      | OpenAI-compatible model router      |
 | luanti                  | luanti            | 30000               | 30000          | ❌       | UDP      | Game server (Luanti protocol)       |
-| magnetico-web           | magnetico-web     | 8080                | 80             | ✅       | TCP      | Torrent search                      |
-| magneticod              | magneticod        | varies              | varies         | ❌       | UDP      | DHT crawler                         |
+| magnetico-web           | magnetico-web     | 8080                | 8080           | ✅       | TCP      | Torrent search UI/API, localhost-bound (no port in Traefik variants) |
+| magnetico-web           | magnetico-ingest  | 8081                | 8081           | ✅       | TCP      | Crawler ingest API, localhost-bound (no port in Traefik variants) |
+| magnetico-web-crawler   | magnetico-web-crawler | 64879           | 64879          | ❌       | UDP      | DHT crawler, public                 |
 | mariadb                 | mariadb           | 3306                | 3306           | ❌       | TCP      | Shared MariaDB server               |
 | marinara                | marinara          | 7860                | 7860           | ✅       | TCP      | AI chat/roleplay frontend, localhost-bound (no port in the Traefik variant) |
 | mastodon-fe-gts         | masto-fe          | 8398                | 80             | ✅       | TCP      | Mastodon frontend                   |

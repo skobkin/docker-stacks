@@ -1,0 +1,37 @@
+# magnetico-web-crawler - DHT crawler of magnetico-web (`magnetico crawl`)
+# Delivers discovered torrents over HTTPS to the ingest service of a magnetico-web stack
+# (on this or another host); it has no database of its own.
+# https://git.skobk.in/skobkin/magnetico-web/src/branch/master/docs/crawler.md
+
+services:
+  magnetico-web-crawler:
+    image: 'skobkin/magnetico-web:${IMAGE_TAG:-latest}'
+    container_name: 'magnetico-web-crawler'
+    hostname: 'magnetico-web-crawler'
+    command: ['crawl']
+    env_file: .env
+    environment:
+      # Fixed DHT UDP port: it must match the published port below.
+      MAGNETICO_CRAWL_INDEXER_ADDR: '0.0.0.0:${BIND_PORT:-64879}'
+      MAGNETICO_CRAWL_QUEUE_DIR: '/data'
+    ports:
+      # Inbound DHT traffic; allow/forward the same UDP port on the firewall/NAT.
+      - '${BIND_ADDRESS:-0.0.0.0}:${BIND_PORT:-64879}:${BIND_PORT:-64879}/udp'
+    volumes:
+      # Durable SQLite delivery queue: local filesystem honouring fsync (not NFS/SMB).
+      - '${HOST_DATA_DIR:-./data}:/data'
+    user: '${PUID:-10001}:${PGID:-10001}'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    init: true
+    # A clean shutdown (flush + final delivery attempt) needs up to ~45s.
+    stop_grace_period: 60s
+    restart: unless-stopped
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '${LOG_MAX_SIZE:-5m}'
+        max-file: '${LOG_MAX_FILE:-5}'
