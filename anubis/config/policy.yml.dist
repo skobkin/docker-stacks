@@ -189,7 +189,7 @@ bots:
   - name: obvious-exploit-paths
     action: DENY
     path_regex: >-
-      (?i)^/(?:\.env|\.git/|wp-admin/|wp-login\.php|xmlrpc\.php|vendor/phpunit|cgi-bin/|boaform/|HNAP1|setup\.cgi|solr/|actuator/|manager/html|phpmyadmin|pma|_profiler|server-status)(?:/|$)
+      (?i)^/(?:\.env|\.git|wp-admin|wp-login\.php|xmlrpc\.php|vendor/phpunit|cgi-bin|boaform|HNAP1|setup\.cgi|solr|actuator|manager/html|phpmyadmin|pma|_profiler|server-status)(?:/|$)
 
   - name: cloudflare-workers
     headers_regex:
