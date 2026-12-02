@@ -1,17 +1,26 @@
-## 2026-11-12 - Anubis: open Forgejo collaboration pages; exempt GoToSocial federation
+## 2026-11-12 - Anubis: host rules fixed; open Forgejo collaboration pages; exempt GoToSocial federation
 
 ### Affected stacks
 
 - `anubis`
 - `forgejo` (any stack routed through the `anubis@file` middleware)
+- `gotosocial` (any stack routed through the `anubis@file` middleware)
 
 ### Explanation
 
-`anubis/config/policy.yml.dist` now opens Forgejo's collaboration surfaces (repo home, profiles, issues, PRs, releases, wiki) to all clients except known bad actors: the known-bad DENY block moved above a new `forgejo-open-collab` ALLOW, and user-directed AI assistants (`ChatGPT-User`, `Claude-User`, `Perplexity-User`, `MistralAI-User`) get an explicit ALLOW above the AI deny list, as upstream's `clients/ai.yaml` recommends. `/explore` keeps a challenge. Source/history scrape targets (`src`, `raw`, `blame`, `commits`, `commit`, `compare`, `activity`, `graph`) remain challenged for browsers; AI training crawlers and indexers remain denied. The previously commented `gotosocial-activitypub-and-api` rule is enabled so fediverse delivery and Mastodon-compatible apps (e.g. `okhttp` clients) are not challenged.
+**Host and method rules never matched before.** Behind the Traefik `forwardAuth` middleware Anubis evaluates the auth request, so `host` is `anubis:8923` and `method` is always `GET`; only `path` is restored from `X-Forwarded-Uri`. Every `host.matches(...)` rule in the old policy (including the `forgejo-api` allow and the Forgejo challenge rules) was therefore always false. `policy.yml.dist` now reads `headers["X-Forwarded-Host"]` and `headers["X-Forwarded-Method"]`, which Traefik sets on every check, so these rules now take effect for the first time.
+
+**New Forgejo behaviour.** Forgejo's collaboration surfaces (repo home, profiles, issues, PRs, releases, wiki, static assets) are open to all clients except known bad actors: the known-bad DENY block sits above a new `forgejo-open-collab` ALLOW. `/explore`, the login/registration/password-reset flows, pull request diffs and the expensive source/history routes (`src`, `raw`, `blame`, `commits`, `commit`, `compare`, `archive`, `activity`, `graph`) are not open and stay behind the generic challenge. User-directed AI assistants are allowed: `ChatGPT-User`, `Perplexity-User` and `MistralAI-User` through upstream's source-IP-verified entries (these allow every host and path behind this Anubis and exist in Anubis v1.28.2; an older image that lacks them fails to start), `Claude-User` through a local rule limited to the Forgejo open paths.
+
+**Removed rules.** The Forgejo-specific `forgejo-challenge-deep-history-pages` and `forgejo-challenge-repo-web-ui` rules are gone. Anubis only accepts a solved challenge when the rule matching the solve request is the rule that matched when the challenge page was issued, so a CHALLENGE rule keyed on host/path answers 403 after the browser solves it once host matching works. The expensive routes are challenged by the generic UA-based rules instead; see the Forgejo section of `anubis/README.md`.
+
+**GoToSocial.** The previously commented `gotosocial-activitypub-and-api` rule is enabled (below the deny block, with extended coverage for actors, `main-key`, statuses, emoji, the media fileserver and `/oauth/token`/`/oauth/revoke`) so fediverse delivery and Mastodon-compatible apps (for example `okhttp` clients) are not challenged.
 
 ### Migration
 
-Mirror the changed rules and their order from `policy.yml.dist` into the live `anubis/config/policy.yml` (replacing the `git.domain.tld` / `gts.domain.tld` placeholders with the real hostnames), then recreate the container with `docker compose up -d` in the anubis stack. Policy loads at container start.
+1. Mirror the changed rules and their order from `policy.yml.dist` into the live `anubis/config/policy.yml`, replacing the `git.domain.tld` / `gts.domain.tld` placeholders with the real hostnames (the Forgejo hostname only has to be changed in the `&forgejo-host` anchor of `forgejo-api` and in the commented optional rules).
+2. In any rule of your own that uses `host` or `method` (for example `host == "app.example.com"`), switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`; guard `X-Forwarded-Method` with `"X-Forwarded-Method" in headers &&`. Such rules never matched before and will start matching.
+3. Recreate the container with `docker compose up -d --force-recreate` in the anubis stack. Anubis reads the policy at start, and editing the bind-mounted file does not change the service definition, so a plain `docker compose up -d` keeps the old policy running.
 
 ## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
 
