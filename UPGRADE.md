@@ -1,3 +1,18 @@
+## 2026-12-02 - Traefik/Anubis: challenge page router must outrank stack routers
+
+### Affected stacks
+
+- `traefik` (live `config/dynamic/anubis.yml`)
+- `anubis`
+
+### Explanation
+
+`traefik/config/dynamic/anubis.yml.dist` defined the `anubis-static` router (`PathPrefix(\`/.within.website/\`)`) with `priority: 1`. Traefik ranks routers by rule length unless a priority is set, so on a protected host the stack's own `Host(...)` router outranked it. A request for the challenge page was matched by the stack router, run through the `anubis` forwardAuth middleware and answered with another redirect to `/.within.website/` whose `redir` parameter nested the previous URL, so the proof-of-work page was never rendered. The router now has `priority: 10000` and sends the challenge page, its assets and the make/pass-challenge calls straight to Anubis. Only paths under `/.within.website/` are affected.
+
+### Migration
+
+Copy the `anubis-static` router change from `traefik/config/dynamic/anubis.yml.dist` into the live `traefik/config/dynamic/anubis.yml` (set `priority: 10000`). Traefik's file provider watches the directory, so no restart is needed. Check the result with a browser-like request to a challenged path, for example `curl -sI -A 'Mozilla/5.0' https://forgejo.example.com/explore` followed by the `Location` URL: the second response must be Anubis' `401` challenge page, not another `307`.
+
 ## 2026-11-12 - Anubis: host rules fixed; open Forgejo collaboration pages; exempt GoToSocial federation
 
 ### Affected stacks

@@ -28,11 +28,15 @@ http:
   # requests must resolve to the Anubis service, which is what this
   # router does.
   #
-  # priority: 1 keeps this catch-all at the bottom of the router list
-  # so any per-host router (Host(`app.example.com`)) always wins on its
-  # own paths. The catch-all only fires for requests whose path starts
-  # with /.within.website/ on a host that has no per-host router for
-  # that path -- which is exactly what Anubis needs.
+  # priority: 10000 puts this router ABOVE every per-host router. Traefik
+  # ranks routers by rule length unless a priority is set, so with a low
+  # priority a request for /.within.website/ on a protected host (e.g.
+  # Host(`app.example.com`)) would be matched by that stack's router
+  # instead, run through the anubis forwardAuth middleware, and answered
+  # with another redirect to /.within.website/ whose redir parameter nests
+  # the previous URL -- the challenge page is never rendered. Matching it
+  # first sends the page, its assets and the make/pass-challenge calls
+  # straight to Anubis. Only paths under /.within.website/ are affected.
   #
   # The TLS block is intentionally left empty: Traefik's `websecure`
   # entrypoint already provides a default certresolver, and a per-host
@@ -42,7 +46,7 @@ http:
       rule: "PathPrefix(`/.within.website/`)"
       entrypoints: websecure
       service: anubis
-      priority: 1
+      priority: 10000
 
   services:
     anubis:

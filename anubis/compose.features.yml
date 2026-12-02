@@ -28,11 +28,11 @@ services:
   # Cross-origin / separate-host flow. Anubis is served on a public
   # hostname of its own (TRAEFIK_HOST). Traefik reaches the container
   # over the shared `traefik` network, so the service still needs to be
-  # on it. The new host router has higher priority than the
-  # `anubis-static` catch-all defined in
-  # traefik/config/dynamic/anubis.yml.dist, so it wins on its own host
-  # for the root path and for /.within.website/*; the catch-all still
-  # serves the in-site flow's static assets on the protected hosts.
+  # on it. The new host router handles every path on its own host except
+  # /.within.website/*, which the high-priority `anubis-static` router
+  # defined in traefik/config/dynamic/anubis.yml.dist sends to the same
+  # Anubis service; that router also serves the in-site flow's challenge
+  # page and assets on the protected hosts.
   #
   # The `anubis@file` forwardAuth middleware is intentionally NOT
   # attached to this router: Anubis would forwardAuth against itself
