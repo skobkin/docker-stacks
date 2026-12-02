@@ -13,7 +13,33 @@
 ## - If no bot rule matches, Anubis defaults to allowing the request.
 ## - Rules with multiple matchers/expressions are effectively ANDed on current
 ##   Anubis releases.
-## - Host-specific rules require Anubis to see the original Host header.
+## - Behind the Traefik forwardAuth middleware Anubis evaluates the *auth
+##   request*, not the original one. With the default `TARGET=" "` (Anubis
+##   "subrequest mode") `path` is restored from X-Forwarded-Uri, but `host`
+##   is the auth address (`anubis:8923`) and `method` is always GET. Host- and
+##   method-specific rules therefore read the forwarded headers instead:
+##     headers["X-Forwarded-Host"]   (original Host, may carry a port)
+##     headers["X-Forwarded-Method"] (original HTTP method)
+##   Traefik overwrites client-supplied X-Forwarded-* headers unless the
+##   entrypoint trusts the sender (forwardedHeaders.trustedIPs), so clients
+##   cannot spoof them. If Traefik sits behind another proxy/CDN that you
+##   trust, that proxy must overwrite them as well.
+##   Traefik sets both on every forwardAuth check. Requests that reach Anubis
+##   directly (the challenge page, make/pass-challenge via anubis-static) carry
+##   X-Forwarded-Host but NOT X-Forwarded-Method, and reading a missing header
+##   is an evaluation error (HTTP 500), so guard it: '"X-Forwarded-Method" in
+##   headers && ...'. `host`/`method` themselves only work when Anubis is
+##   reached directly with no forwardAuth in front.
+## - Hostnames below (git.domain.tld, gts.domain.tld) are placeholders: replace
+##   them in the live policy.yml.
+## - Rules use YAML anchors (&name / *name) for the Forgejo host and open-path
+##   matchers so the shared regexes live in one place. An alias must stay below
+##   its anchor; keep the anchors on the first rules that define them.
+## - Challenge binding: Anubis only accepts a solved proof-of-work if the rule
+##   matched at solve time is the rule that matched when the challenge page was
+##   issued. The page request has path /.within.website/, so CHALLENGE rules may
+##   only key on the client (User-Agent, IP, headers), never on host or path.
+##   ALLOW and DENY rules can key on anything.
 
 bots:
   ###########################################################################
@@ -30,29 +56,15 @@ bots:
   #
   # This is intentionally broad for the API. If you expose sensitive unauthenticated
   # API routes later, narrow this rule by method, source IP, or path.
+  #
+  # The host matcher is anchored (&forgejo-host) and reused by every Forgejo
+  # rule below, so the hostname only has to be changed here.
   - name: forgejo-api
     action: ALLOW
     expression:
       all:
-        - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
+        - &forgejo-host 'headers["X-Forwarded-Host"].matches("^git\\.domain\\.tld(?::443)?$")'
         - 'path.matches("^/(api(?:/|$)|login/oauth/access_token$)")'
-
-  # User-directed AI assistants (a human asked the tool to read this repo):
-  # ChatGPT, Claude, Perplexity, Mistral. Upstream DENIES these UAs in
-  # (data)/clients/ai.yaml ("act on behalf of humans in AI tools") and its
-  # header comment recommends per-deployment positive ALLOW entries - this
-  # is that entry. MUST stay ABOVE the known-bad DENY block below (which
-  # imports ai-block-aggressive). GLM/MiniMax/Kimi publish no user-directed
-  # UA tokens yet (ChatGLM-Spider is a training scraper and stays DENIED);
-  # append tokens to the alternation as vendors document them.
-  - name: forgejo-ai-assistants
-    action: ALLOW
-    expression:
-      all:
-        - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-        - 'method in ["GET", "HEAD"]'
-        - 'userAgent.matches("(?:ChatGPT-User|Claude-User|Perplexity-User|MistralAI-User)")'
-        - 'path.matches("^/(?:[^/]+/[^/]+/(?:issues|pulls|releases|wiki)(?:/|$)|[^/]+/[^/]+/?$|[^/]+/?$|$)")'
 
   # Optional: allow Forgejo smart HTTP Git endpoints for non-browser Git clients.
   # Uncomment only if Anubis breaks git clone/fetch/push over HTTPS.
@@ -61,7 +73,7 @@ bots:
   #   action: ALLOW
   #   expression:
   #     all:
-  #       - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
+  #       - *forgejo-host
   #       - 'path.matches("^/.+\\.git/(?:info/refs|git-upload-pack|git-receive-pack)$")'
   #       - 'userAgent.matches("^(git/|JGit/)")'
 
@@ -73,23 +85,8 @@ bots:
   #   action: ALLOW
   #   expression:
   #     all:
-  #       - 'host.matches("^ci\\.domain\\.tld(?::443)?$")'
+  #       - 'headers["X-Forwarded-Host"].matches("^ci\\.domain\\.tld(?::443)?$")'
   #       - 'path.matches("^/(api(?:/|$)|hook$|webhook(?:/|$))")'
-
-  # GoToSocial on gts.domain.tld: ActivityPub delivery/discovery and
-  # Mastodon-compatible API clients. Federation breaks when these routes
-  # are challenged: Mastodon (http.rb), Pleroma (Hackney) and Go clients
-  # pass by default, but curl/undici/okhttp senders (Misskey/Sharkey-style
-  # servers, WordPress ActivityPub bridges, mobile apps) hit the
-  # HTTP-library challenge below. /.well-known/* is already allowed
-  # sitewide by keep-internet-working. HTTP signatures remain GoToSocial's
-  # job; this rule only lifts the bot gate.
-  - name: gotosocial-activitypub-and-api
-    action: ALLOW
-    expression:
-      all:
-        - 'host.matches("^gts\\.domain\\.tld(?::443)?$")'
-        - 'path.matches("^/(api(?:/|$)|users/[^/]+/(?:inbox|outbox|followers|following|collections/featured)(?:/|$)|inbox$|sharedInbox$|nodeinfo(?:/|$)|\\.well-known/(?:webfinger|nodeinfo|host-meta)(?:/|$))")'
 
   # Optional example: allow only a JSON API on a specific host.
   # This is safer than allowing all paths for a user-agent.
@@ -98,7 +95,7 @@ bots:
   #   action: ALLOW
   #   expression:
   #     all:
-  #       - 'host.matches("^api\\.example\\.net(?::443)?$")'
+  #       - 'headers["X-Forwarded-Host"].matches("^api\\.example\\.net(?::443)?$")'
   #       - 'path.startsWith("/v1/")'
   #       - '"Accept" in headers'
   #       - 'headers["Accept"].contains("application/json")'
@@ -124,171 +121,12 @@ bots:
   - import: (data)/crawlers/_allow-good.yaml
 
   ###########################################################################
-  # Known bad actors.
+  # Explicitly allowed non-browser infrastructure clients and public routes.
   #
-  # Evaluated BEFORE the Forgejo open-paths ALLOW below so that only clients
-  # these rules do not catch get the open treatment. Good crawlers stay
-  # allowed via the import above; it must keep precedency over this block.
-  ###########################################################################
-
-  # Pathological bot/scanner rules maintained upstream. At the time of writing,
-  # this includes Cloudflare Workers abuse, headless browsers, us-ai-scraper,
-  # Custom-AsyncHttpClient, Alibaba Cloud, and Huawei Cloud.
-  - import: (data)/bots/_deny-pathological.yaml
-
-  # AI/LLM crawlers. Use the aggressive preset for a small self-hosted site.
-  # If this blocks too much, replace with:
-  # - import: (data)/meta/ai-block-moderate.yaml
-  # - import: (data)/meta/ai-block-permissive.yaml
-  - import: (data)/meta/ai-block-aggressive.yaml
-
-  # x.ai scraper pressure has been called out by newer upstream Anubis defaults,
-  # but some released/container builds do not ship (data)/crawlers/xai.yaml yet.
-  # Keep this commented unless `anubis` in your image can resolve it.
-  #
-  # - import: (data)/crawlers/xai.yaml
-
-  ###########################################################################
-  # Extra hard-deny rules for noisy scanners and hostile automation.
-  ###########################################################################
-
-  - name: internet-wide-scanners
-    action: DENY
-    user_agent_regex: >-
-      (?i)(?:CensysInspect|zgrab|masscan|Nuclei|sqlmap|Nikto|OpenVAS|Nessus|Acunetix|Qualys|ZmEu|Morfeus|DirBuster|GoBuster|ffuf|wpscan|WhatWeb|Shodan|Palo Alto Networks|Expanse)
-
-  - name: abusive-cloud-scrapers
-    action: DENY
-    user_agent_regex: >-
-      (?i)(?:Alibaba|Aliyun|Huawei|HuaweiCloud|Tencent|Bytespider|PetalBot|BLEXBot|DataForSeoBot|SeekportBot|SemrushBot|AhrefsBot|DotBot|MJ12bot|Barkrowler)
-
-  - name: obvious-exploit-paths
-    action: DENY
-    path_regex: >-
-      (?i)^/(?:\.env|\.git/|wp-admin/|wp-login\.php|xmlrpc\.php|vendor/phpunit|cgi-bin/|boaform/|HNAP1|setup\.cgi|solr/|actuator/|manager/html|phpmyadmin|pma|_profiler|server-status)(?:/|$)
-
-  - name: cloudflare-workers
-    headers_regex:
-      CF-Worker: .*
-    action: DENY
-
-  ###########################################################################
-  # Forgejo open collaboration paths.
-  #
-  # Repo home, profiles, issues, PRs, releases, wiki: open to every client
-  # the rules above did not catch -- anonymous browsers, unknown bots,
-  # logged-in users. Only the known bad actors denied above are excluded.
-  # Expensive source/history routes are NOT matched here; they fall through
-  # to the challenge rules below.
-  ###########################################################################
-
-  # /explore stays behind a challenge (user/repo enumeration surface). Must
-  # sit ABOVE forgejo-open-collab: the blanket 1-2-segment match below also
-  # matches /explore, and RE2 has no negative lookahead to exclude it inline.
-  # No UA guard on purpose: good crawlers were allowed by _allow-good above,
-  # known bad actors were denied by the block above; everyone else gets the
-  # proof-of-work page.
-  - name: forgejo-explore-protected
-    action: CHALLENGE
-    expression:
-      all:
-        - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-        - 'path.matches("^/explore(?:/|$)")'
-    challenge:
-      algorithm: fast
-      difficulty: 4
-
-  # Keep this path regex in sync with forgejo-ai-assistants above.
-  - name: forgejo-open-collab
-    action: ALLOW
-    expression:
-      all:
-        - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-        - 'path.matches("^/(?:[^/]+/[^/]+/(?:issues|pulls|releases|wiki)(?:/|$)|[^/]+/[^/]+/?$|[^/]+/?$|$)")'
-
-  ###########################################################################
-  # Forgejo emergency anti-DDoS rules.
-  #
-  # These target web UI scraping of expensive repository history/file routes.
-  # They intentionally do NOT affect:
-  # - Forgejo API and AI assistant ALLOW rules above;
-  # - the forgejo-open-collab ALLOW above: issues/pulls/releases/wiki and
-  #   repo home/profile traffic never reaches these rules;
-  # - good search crawlers allowed above;
-  # - optional Git smart HTTP rule above, if you enable it.
-  #
-  # Tradeoff: direct external links to old commit/tree/raw/blame pages may be
-  # blocked or strongly challenged while these rules are enabled. Normal browsing
-  # from inside Forgejo should still work because it carries a same-host Referer.
-  ###########################################################################
-
-  # The current attack pattern: browser-looking clients hit expensive deep
-  # commit tree/raw/blame/history pages. Challenge these hard regardless of
-  # Referer.
-  - name: forgejo-challenge-deep-history-pages
-    action: CHALLENGE
-    expression:
-      all:
-        - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-        - 'method in ["GET", "HEAD"]'
-        - 'userAgent.matches("(?i)(Mozilla|Chrome|Firefox|Safari|AppleWebKit|Gecko)")'
-        - 'path.matches("^/[^/]+/[^/]+/(?:src/commit/[0-9a-f]{40}(?:/|$)|raw/commit/[0-9a-f]{40}(?:/|$)|blame/commit/[0-9a-f]{40}(?:/|$)|commits/commit/[0-9a-f]{40}(?:/|$)|commit/[0-9a-f]{40}(?:/|$))")'
-    challenge:
-      algorithm: fast
-      difficulty: 8
-
-  # Challenge the remaining expensive Forgejo web UI repository pages:
-  # source, raw, blame, history, compare, activity, graph. Collaboration
-  # sections (issues/pulls/releases/wiki) are already allowed by the
-  # forgejo-open-collab rule above and never match here. This still catches
-  # browser-looking scrapers before the generic low-difficulty browser rule.
-  - name: forgejo-challenge-repo-web-ui
-    action: CHALLENGE
-    expression:
-      all:
-        - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-        - 'method in ["GET", "HEAD"]'
-        - 'userAgent.matches("(?i)(Mozilla|Chrome|Firefox|Safari|AppleWebKit|Gecko)")'
-        - 'path.matches("^/[^/]+/[^/]+/(?:src|raw|blame|commits|commit|compare|activity|graph)(?:/|$)")'
-    challenge:
-      algorithm: fast
-      difficulty: 5
-
-  # Diagnostic rule. Temporarily uncomment to prove whether git.domain.tld
-  # requests are evaluated by Anubis at all:
-  #
-  #   curl -kI https://git.domain.tld/.anubis-policy-test
-  #
-  # Expected while enabled: Anubis challenge response/log entry.
-  # If Forgejo or Traefik answers instead, the request is bypassing Anubis.
-  #
-  # - name: forgejo-anubis-policy-test
-  #   action: CHALLENGE
-  #   expression:
-  #     all:
-  #       - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-  #       - 'path == "/.anubis-policy-test"'
-  #   challenge:
-  #     algorithm: fast
-  #     difficulty: 1
-
-  # Optional harsher mode:
-  # During a heavy attack, uncomment this to deny *all* direct no-referrer access
-  # to Forgejo repo pages, not just commit-SHA history routes. This can break
-  # external links to files/repositories, so keep it as an emergency switch.
-  #
-  # - name: forgejo-deny-direct-repo-web-ui-emergency
-  #   action: DENY
-  #   expression:
-  #     all:
-  #       - 'host.matches("^git\\.domain\\.tld(?::443)?$")'
-  #       - 'method == "GET"'
-  #       - 'userAgent.matches("(?i)(Mozilla|Chrome|Firefox|Safari|AppleWebKit|Gecko)")'
-  #       - 'path.matches("^/[^/]+/[^/]+/(?:src|raw|blame|commits|commit)(?:/|$)")'
-  #       - 'missingHeader(headers, "Referer")'
-
-  ###########################################################################
-  # Explicitly allowed non-browser infrastructure clients.
+  # Above the known-bad deny block on purpose: these routes (robots.txt,
+  # /.well-known/*, favicon, sitemap) must stay reachable for everyone,
+  # including clients the deny rules catch, and the infrastructure clients keep
+  # the precedence they always had.
   ###########################################################################
 
   # Gatus default HTTP check user-agent.
@@ -306,14 +144,240 @@ bots:
     user_agent_regex: ^Go-http-client/(?:1\.1|2\.0)$
     action: ALLOW
 
+  # Common public routes that should remain reachable (upstream maintained):
+  # /.well-known/*, favicon, robots.txt, sitemap.xml.
+  - import: (data)/common/keep-internet-working.yaml
+
   ###########################################################################
-  # Upstream maintained allow list.
+  # Known bad actors.
+  #
+  # Evaluated BEFORE the user-directed-assistant and Forgejo open-paths ALLOW
+  # rules below, so that only clients these rules do not catch get the open
+  # treatment. Good crawlers stay allowed via the imports above.
   ###########################################################################
 
-  # Common public routes that should remain reachable. Deliberately below
-  # the known-bad deny block above: bad actors lose robots.txt/favicon too,
-  # ordinary clients are unaffected (no deny rule matches their UAs).
-  - import: (data)/common/keep-internet-working.yaml
+  # Pathological bot/scanner rules maintained upstream. At the time of writing,
+  # this includes headless browsers, us-ai-scraper, Lyrenth, clients without a
+  # User-Agent, Alibaba Cloud, and Huawei Cloud (IP ranges).
+  #
+  # Some entries are WEIGH-only (Custom-AsyncHttpClient, Cloudflare Worker and
+  # kitesurf) or key on request headers that the Traefik forwardAuth template
+  # does not forward to Anubis (Cf-*, Sec-Ch-Ua, ...). A weight never beats a
+  # terminal ALLOW further down, so the Custom-AsyncHttpClient case is handled
+  # by a local rule below; header-based rules only work once the header is
+  # added to `authRequestHeaders` in traefik/config/dynamic/anubis.yml.
+  - import: (data)/bots/_deny-pathological.yaml
+
+  - name: internet-wide-scanners
+    action: DENY
+    user_agent_regex: >-
+      (?i)(?:CensysInspect|zgrab|masscan|Nuclei|sqlmap|Nikto|OpenVAS|Nessus|Acunetix|Qualys|ZmEu|Morfeus|DirBuster|GoBuster|ffuf|wpscan|WhatWeb|Shodan|Palo Alto Networks|Expanse)
+
+  - name: abusive-cloud-scrapers
+    action: DENY
+    user_agent_regex: >-
+      (?i)(?:Alibaba|Aliyun|Huawei|HuaweiCloud|Tencent|Bytespider|PetalBot|BLEXBot|DataForSeoBot|SeekportBot|SemrushBot|AhrefsBot|DotBot|MJ12bot|Barkrowler)
+
+  # AI training scrapers that no imported upstream list covers (they are only
+  # in upstream's ai-robots-txt.yaml, which also blocks user-directed tools and
+  # link previews and is deliberately not imported).
+  - name: extra-ai-scrapers
+    action: DENY
+    user_agent_regex: >-
+      (?i)(?:ChatGLM-Spider|DeepSeekBot|TongyiBot)
+
+  - name: obvious-exploit-paths
+    action: DENY
+    path_regex: >-
+      (?i)^/(?:\.env|\.git/|wp-admin/|wp-login\.php|xmlrpc\.php|vendor/phpunit|cgi-bin/|boaform/|HNAP1|setup\.cgi|solr/|actuator/|manager/html|phpmyadmin|pma|_profiler|server-status)(?:/|$)
+
+  - name: cloudflare-workers
+    headers_regex:
+      CF-Worker: .*
+    action: DENY
+
+  # Upstream marks Custom-AsyncHttpClient as WEIGH +10 only. That used to end
+  # in a low-difficulty challenge through the thresholds; keep that outcome
+  # here, because the terminal Forgejo ALLOW rules below would otherwise skip
+  # the weight entirely.
+  - name: custom-async-http-client
+    action: CHALLENGE
+    user_agent_regex: Custom-AsyncHttpClient
+    challenge:
+      algorithm: fast
+      difficulty: 5
+
+  ###########################################################################
+  # User-directed AI assistants (a human asked the tool to read something).
+  #
+  # Upstream DENIES these UAs in (data)/clients/ai.yaml ("act on behalf of
+  # humans in AI tools") and its header comment recommends per-deployment
+  # positive ALLOW entries - these are those entries. They MUST stay ABOVE the
+  # ai-block-aggressive import below, and BELOW the known-bad denies above so
+  # a spoofed assistant token cannot skip the scanner, exploit-path and
+  # cloud-IP denies.
+  ###########################################################################
+
+  # Vendors that publish verified source ranges: upstream ships ALLOW entries
+  # keyed on both the User-Agent and the vendor's IP list, so they cannot be
+  # spoofed. They allow every host and path behind this Anubis, as upstream
+  # intends. These files exist in Anubis v1.28.2; an older image that lacks
+  # them fails to start.
+  - import: (data)/clients/openai-chatgpt-user.yaml
+  - import: (data)/clients/perplexity-user.yaml
+  - import: (data)/clients/mistral-mistralai-user.yaml
+
+  # Claude-User publishes no IP ranges, so it cannot be verified. Allow it on
+  # the Forgejo open paths only, for read-only methods. The token is spoofable;
+  # spoofing it gains nothing beyond what the open rule already gives every
+  # browser, and only skips the AI user-agent denies below. GLM/MiniMax/Kimi
+  # publish no user-directed UA tokens yet; append tokens here as vendors
+  # document them.
+  - name: forgejo-claude-user
+    action: ALLOW
+    expression:
+      all:
+        - *forgejo-host
+        - '"X-Forwarded-Method" in headers && headers["X-Forwarded-Method"] in ["GET", "HEAD"]'
+        - 'userAgent.matches("Claude-User")'
+        - &forgejo-not-reserved '!path.matches("^/(?:\\.|(?:explore|user|admin|org|repo|notifications|login|-)(?:/|$))")'
+        - &forgejo-not-expensive-pr '!path.matches("^/[^/]+/[^/]+/pulls/[0-9]+(?:\\.diff|\\.patch|/files|/commits/)")'
+        - &forgejo-open-path 'path.matches("^/(?:[^/]+/[^/]+/(?:issues|pulls|releases|wiki)(?:/|$)|[^/]+/[^/]+/(?:releases|tags)\\.(?:atom|rss)$|[^/]+/[^/]+/?$|[^/]+/?$|$)")'
+
+  # AI/LLM crawlers. Use the aggressive preset for a small self-hosted site.
+  # If this blocks too much, replace with:
+  # - import: (data)/meta/ai-block-moderate.yaml
+  # - import: (data)/meta/ai-block-permissive.yaml
+  - import: (data)/meta/ai-block-aggressive.yaml
+
+  # x.ai scraper pressure has been called out by newer upstream Anubis defaults,
+  # but some released/container builds do not ship (data)/crawlers/xai.yaml yet.
+  # Keep this commented unless `anubis` in your image can resolve it.
+  #
+  # - import: (data)/crawlers/xai.yaml
+
+  ###########################################################################
+  # Per-host machine endpoints that must stay below the deny block.
+  ###########################################################################
+
+  # GoToSocial on gts.domain.tld: ActivityPub delivery/discovery and
+  # Mastodon-compatible API clients. Federation breaks when these routes
+  # are challenged: Mastodon (http.rb), Pleroma (Hackney) and Go clients
+  # pass by default, but curl/undici/okhttp senders (Misskey/Sharkey-style
+  # servers, WordPress ActivityPub bridges, mobile apps) hit the
+  # HTTP-library challenge below. /.well-known/* is already allowed
+  # sitewide by keep-internet-working. HTTP signatures remain GoToSocial's
+  # job; this rule only lifts the bot gate.
+  #
+  # Covered: the Mastodon API, OAuth token/revoke (browser OAuth pages such as
+  # /oauth/authorize stay behind the normal challenge), actor documents
+  # (/users/{u}), their inbox/outbox/collections/main-key/statuses, the shared
+  # inbox, nodeinfo, custom emoji, and the media fileserver. Below the deny
+  # block on purpose: scanners, AI crawlers and cloud-IP scrapers stay denied.
+  - name: gotosocial-activitypub-and-api
+    action: ALLOW
+    expression:
+      all:
+        - 'headers["X-Forwarded-Host"].matches("^gts\\.domain\\.tld(?::443)?$")'
+        - 'path.matches("^/(?:api(?:/|$)|oauth/(?:token|revoke)$|users/[^/]+(?:/(?:inbox|outbox|followers|following|main-key|collections/featured|statuses)(?:/|$)|/?$)|inbox$|sharedInbox$|nodeinfo(?:/|$)|emoji/|fileserver/|\\.well-known/(?:webfinger|nodeinfo|host-meta)(?:/|$))")'
+
+  ###########################################################################
+  # Forgejo open collaboration paths.
+  #
+  # Repo home, profiles, issues, PRs, releases, wiki: open to every client
+  # the rules above did not catch -- anonymous browsers, unknown bots,
+  # logged-in users. Only the known bad actors denied above are excluded.
+  #
+  # Deliberately NOT matched here (they fall through to the generic UA-based
+  # rules below):
+  # - /explore (user/repo enumeration surface);
+  # - the account and admin flows: /user/login, /user/sign_up,
+  #   /user/forgot_password, /admin, /org/create, /repo/create,
+  #   /notifications, /login/... (the proof-of-work gate stays in front of
+  #   login, registration and password reset);
+  # - paths whose first segment starts with a dot, which keeps Anubis' own
+  #   /.within.website/ challenge page out of this rule (usernames cannot
+  #   start with a dot);
+  # - pull request diffs and patches (pulls/N/files, pulls/N.diff,
+  #   pulls/N.patch, pulls/N/commits/<sha>);
+  # - the expensive source/history routes (src, raw, blame, commits, commit,
+  #   compare, archive, activity, graph; see the section below).
+  #
+  # RE2 has no negative lookahead, so exclusions are separate negated
+  # expressions (&forgejo-not-reserved, &forgejo-not-expensive-pr), shared
+  # with the Claude-User rule above through YAML anchors.
+  ###########################################################################
+
+  # Diagnostic rule. Temporarily uncomment to prove whether git.domain.tld
+  # requests are evaluated by Anubis at all:
+  #
+  #   curl -kI https://git.domain.tld/.anubis-policy-test
+  #
+  # Expected while enabled: an Anubis challenge redirect/log entry.
+  # If Forgejo or Traefik answers instead, the request is bypassing Anubis.
+  # Must stay ABOVE the open rules so they cannot answer first.
+  #
+  # - name: forgejo-anubis-policy-test
+  #   action: CHALLENGE
+  #   expression:
+  #     all:
+  #       - *forgejo-host
+  #       - 'path == "/.anubis-policy-test"'
+  #   challenge:
+  #     algorithm: fast
+  #     difficulty: 1
+
+  # Static assets and avatars the open pages need. Without them the open HTML
+  # renders unstyled for visitors who never solved a challenge.
+  - name: forgejo-open-static
+    action: ALLOW
+    expression:
+      all:
+        - *forgejo-host
+        - 'path.matches("^/(?:assets/|avatars/|repo-avatars/|user/avatar/)")'
+
+  - name: forgejo-open-collab
+    action: ALLOW
+    expression:
+      all:
+        - *forgejo-host
+        - *forgejo-not-reserved
+        - *forgejo-not-expensive-pr
+        - *forgejo-open-path
+
+  ###########################################################################
+  # Expensive Forgejo routes: src, raw, blame, commits, commit, compare,
+  # archive, activity, graph, and pull request diffs.
+  #
+  # These are NOT matched by the open rules above, so they fall through to the
+  # generic UA-based challenge rules below (browser-like and HTTP-library
+  # clients get a proof-of-work; the challenge cannot be solved by plain
+  # scripts). There is deliberately no path-keyed CHALLENGE rule for them:
+  # Anubis only accepts a solved challenge when the rule that matches the
+  # solve request (path = the original URL) is the rule that matched when the
+  # challenge page was issued (path = /.within.website/). A rule keyed on
+  # host/path matches at the first point but not the second, so the browser
+  # solves the challenge and Anubis answers 403 at /pass-challenge. Only
+  # rules keyed on the client itself (User-Agent, IP, headers) can challenge.
+  # ALLOW and DENY rules have no such binding and may be keyed on path.
+  ###########################################################################
+
+  # Optional harsher mode:
+  # During a heavy attack, uncomment this to deny *all* direct no-referrer access
+  # to Forgejo repo pages. This can break external links to files/repositories,
+  # so keep it as an emergency switch. DENY needs no challenge round trip, so a
+  # path-keyed rule is fine here. It is not method-restricted: behind Traefik
+  # the original method is only available as X-Forwarded-Method, which direct
+  # (challenge) requests do not carry.
+  #
+  # - name: forgejo-deny-direct-repo-web-ui-emergency
+  #   action: DENY
+  #   expression:
+  #     all:
+  #       - *forgejo-host
+  #       - 'userAgent.matches("(?i)(Mozilla|Chrome|Firefox|Safari|AppleWebKit|Gecko)")'
+  #       - 'path.matches("^/[^/]+/[^/]+/(?:src|raw|blame|commits|commit)(?:/|$)")'
+  #       - 'missingHeader(headers, "Referer")'
 
   # Optional: BookWyrm on books.domain.tld (mirrors the policy BookWyrm ships
   # with its own bundled Anubis). Federation breaks if ActivityPub requests are
