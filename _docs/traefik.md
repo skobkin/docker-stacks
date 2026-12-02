@@ -54,7 +54,7 @@ The shared Anubis stack provides an `anubis@file` forward-auth middleware. To en
 TRAEFIK_ACCESS_POLICY=default-access@file,anubis@file
 ```
 
-The tracked `anubis.yml.dist` template also defines an `anubis-static` low-priority catch-all router that serves the Anubis challenge page and its static assets on every host under `PathPrefix("/.within.website/")`. The Anubis challenge HTML is rendered as the 401 response body of the forwardAuth check; same-origin asset requests under `/.within.website/` resolve to the Anubis service through this router. No per-stack Traefik labels for the challenge page are needed.
+The tracked `anubis.yml.dist` template also defines a high-priority (`10000`) `anubis-static` router that serves the Anubis challenge page and its static assets on every host under `PathPrefix("/.within.website/")`. When forwardAuth challenges a request, the browser is redirected to `/.within.website/` on the protected host; that page and its same-origin assets resolve to the Anubis service through this router. It must outrank the protected stacks' own routers, otherwise the page request would be run through forwardAuth again and never render. No per-stack Traefik labels for the challenge page are needed.
 
 The default flow is **in-site**: Anubis is not exposed on a public hostname of its own. The challenge is served on the same host as the protected application, with relative URLs that resolve to the protected host the user is actually on. A single Anubis instance therefore works for an arbitrary number of protected hosts without per-host config. Each protected host is its own origin from the cookie's perspective, so the user solves the challenge once per host — by design, to keep the cookie scoped to a single origin.
 

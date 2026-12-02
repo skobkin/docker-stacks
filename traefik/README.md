@@ -127,7 +127,7 @@ The tracked `config/dynamic/anubis.yml.dist` template defines three objects:
 
 - `anubis@file` (middleware): forward-auth to the [Anubis](https://anubis.techaro.lol/) AI-bot firewall at `http://anubis:8923/.within.website/x/cmd/anubis/api/check`
 - `anubis@file` (service): the Anubis upstream on the shared `traefik` network
-- `anubis-static` (router): a low-priority catch-all router that serves the Anubis challenge page and its static assets on every host under `PathPrefix("/.within.website/")` on `websecure`
+- `anubis-static` (router): a high-priority (`10000`) router that serves the Anubis challenge page and its static assets on every host under `PathPrefix("/.within.website/")` on `websecure`; it must outrank the protected stacks' own routers
 
 Anubis is a proof-of-work challenge that issues a small challenge to suspicious clients before they reach the application. It is shared across stacks: the operator runs the Anubis stack on the same `traefik` network and opts individual stacks into the middleware.
 
@@ -218,7 +218,7 @@ Included reusable objects:
 - `default-access@file`: default access policy middleware that every Traefik-enabled stack router uses unless overridden
 - `public-access@file`: optional all-sources access policy for stacks that set `TRAEFIK_ACCESS_POLICY=public-access@file`
 - `public-auth-access@file`: optional Authelia forward-auth policy for stacks that set `TRAEFIK_ACCESS_POLICY=public-auth-access@file`
-- `anubis@file`: optional Anubis forward-auth policy and `anubis-static` low-priority catch-all router that serves the Anubis challenge assets on every host under `PathPrefix("/.within.website/")`; both load when stacks set `TRAEFIK_ACCESS_POLICY=...anubis@file` and run the Anubis stack on the shared `traefik` network
+- `anubis@file`: optional Anubis forward-auth policy and high-priority `anubis-static` router that serves the Anubis challenge page and assets on every host under `PathPrefix("/.within.website/")`; both load when stacks set `TRAEFIK_ACCESS_POLICY=...anubis@file` and run the Anubis stack on the shared `traefik` network
 - `unknown-host-redirect@file`: optional catch-all redirect router and middleware for hostnames not matched by more specific routers
 - `dashboard-chain@file`: dashboard auth chain
 - `chain-default@file`: light shared middleware chain
