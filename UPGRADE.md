@@ -14,6 +14,8 @@
 
 **Removed rules.** The Forgejo-specific `forgejo-challenge-deep-history-pages` and `forgejo-challenge-repo-web-ui` rules are gone. Anubis only accepts a solved challenge when the rule matching the solve request is the rule that matched when the challenge page was issued, so a CHALLENGE rule keyed on host/path answers 403 after the browser solves it once host matching works. The expensive routes are challenged by the generic UA-based rules instead; see the Forgejo section of `anubis/README.md`.
 
+**Exploit-path deny fixed.** `obvious-exploit-paths` listed `\.git/`, `wp-admin/`, `cgi-bin/`, `boaform/`, `solr/` and `actuator/` with a trailing slash before a `(?:/|$)` suffix, so `/.git/config`, `/wp-admin/install.php`, `/cgi-bin/luci` or `/actuator/health` were never denied. The trailing slashes are gone, which also denies the bare `/solr` and `/actuator`.
+
 **GoToSocial.** The previously commented `gotosocial-activitypub-and-api` rule is enabled (below the deny block, with extended coverage for actors, `main-key`, statuses, emoji, the media fileserver and `/oauth/token`/`/oauth/revoke`) so fediverse delivery and Mastodon-compatible apps (for example `okhttp` clients) are not challenged.
 
 ### Migration
