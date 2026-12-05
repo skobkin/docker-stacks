@@ -217,6 +217,8 @@ COMPOSE_VARIANT=traefik_ratelimit
 | Web source, history, diffs, archives, code search | 2 requests/s, burst 60 | 32 concurrent |
 | API file contents, git objects, commits, compare, archives, searches | 20 requests/s, burst 200 | 64 concurrent |
 
+The all-clients column is one counter for web and one for API, however the client writes the hostname. For this, Traefik sets an `X-Forgejo-Limit-Bucket` header on these requests, replacing any value the client sent.
+
 Git over HTTP, other pages, release downloads and other API calls (including update checks) are not limited. Tune with the `FORGEJO_*` variables in [`forgejo/.env.dist`](../forgejo/.env.dist). The defaults are a starting point, not measured against your hardware: watch for `429` in the Traefik access log.
 
 Trade-offs:
@@ -263,7 +265,7 @@ curl -I https://anubis.example.com/
 ./tests/run.sh
 ```
 
-Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, alternative `Host` spellings, anonymous API access, a complete OAuth code flow, assistants, abusive networks, forwarded headers, GoToSocial paths, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`). A request counts as allowed only if the backend gave its real answer for that endpoint, listed in `tests/test_policy.py`.
+Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, alternative `Host` spellings, anonymous API access, a complete OAuth code flow, assistants, abusive networks, forwarded headers, GoToSocial paths, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits, including that each concurrency cap is shared across `Host` spellings. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`). A request counts as allowed only if the backend gave its real answer for that endpoint, listed in `tests/test_policy.py`.
 
 It needs Docker with Compose, publishes no ports and removes its containers and networks afterwards. While running, it mounts the Docker socket into a read-only socket proxy and creates networks in the documentation ranges `203.0.113.0/24` and `198.51.100.0/24`. It is not part of CI.
 
