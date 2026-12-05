@@ -27,3 +27,39 @@ services:
       traefik.http.routers.forgejo.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
       traefik.http.routers.forgejo.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
       traefik.http.services.forgejo.loadbalancer.server.port: "${TRAEFIK_SERVICE_PORT:-3000}"
+
+  # Opt-in variants: the traefik variants plus rate limits on the routes that
+  # are expensive for Forgejo to serve. They apply to every client, including
+  # those Anubis exempts. See "Rate limiting expensive Forgejo routes" in
+  # ../anubis/README.md.
+  traefik_ratelimit:
+    extends:
+      service: traefik
+    labels: &ratelimit-labels
+      # Web: source browsing, history, diffs, archives.
+      traefik.http.routers.forgejo-expensive-web.rule: "Host(`${TRAEFIK_HOST}`) && PathRegexp(`^/+(explore/+code(/|$$)|[^/]+/+[^/]+/+((src|raw|media|render|blame|blob_excerpt|find|tree-list|search|commits|commit|compare|activity|graph|archive)(/|$$)|pulls/+[0-9]+(\\.diff|\\.patch|/+files|/+commits/+[^/])))`)"
+      traefik.http.routers.forgejo-expensive-web.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.forgejo-expensive-web.service: "forgejo"
+      traefik.http.routers.forgejo-expensive-web.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file},forgejo-web-per-client,forgejo-web-inflight"
+      traefik.http.middlewares.forgejo-web-per-client.ratelimit.average: "${FORGEJO_WEB_RATE_AVERAGE:-2}"
+      traefik.http.middlewares.forgejo-web-per-client.ratelimit.period: "1s"
+      traefik.http.middlewares.forgejo-web-per-client.ratelimit.burst: "${FORGEJO_WEB_RATE_BURST:-60}"
+      traefik.http.middlewares.forgejo-web-per-client.ratelimit.sourcecriterion.ipstrategy.depth: "${FORGEJO_RATE_IP_DEPTH:-0}"
+      traefik.http.middlewares.forgejo-web-inflight.inflightreq.amount: "${FORGEJO_WEB_MAX_INFLIGHT:-32}"
+      traefik.http.middlewares.forgejo-web-inflight.inflightreq.sourcecriterion.requesthost: "true"
+      # API: file contents, git objects, history, archives, searches.
+      traefik.http.routers.forgejo-expensive-api.rule: "Host(`${TRAEFIK_HOST}`) && PathRegexp(`^/+api/+v1/+(repos/+[^/]+/+[^/]+/+((archive|raw|media|contents|compare|commits|git/+(trees|blobs|commits))(/|$$)|pulls/+[0-9]+(\\.diff|\\.patch|/+files))|(repos|users)/+search|repos/+issues/+search)`)"
+      traefik.http.routers.forgejo-expensive-api.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.forgejo-expensive-api.service: "forgejo"
+      traefik.http.routers.forgejo-expensive-api.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file},forgejo-api-per-client,forgejo-api-inflight"
+      traefik.http.middlewares.forgejo-api-per-client.ratelimit.average: "${FORGEJO_API_RATE_AVERAGE:-20}"
+      traefik.http.middlewares.forgejo-api-per-client.ratelimit.period: "1s"
+      traefik.http.middlewares.forgejo-api-per-client.ratelimit.burst: "${FORGEJO_API_RATE_BURST:-200}"
+      traefik.http.middlewares.forgejo-api-per-client.ratelimit.sourcecriterion.ipstrategy.depth: "${FORGEJO_RATE_IP_DEPTH:-0}"
+      traefik.http.middlewares.forgejo-api-inflight.inflightreq.amount: "${FORGEJO_API_MAX_INFLIGHT:-64}"
+      traefik.http.middlewares.forgejo-api-inflight.inflightreq.sourcecriterion.requesthost: "true"
+
+  traefik_databases_ratelimit:
+    extends:
+      service: traefik_databases
+    labels: *ratelimit-labels
