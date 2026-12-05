@@ -1,10 +1,12 @@
 """Regression tests for the shipped Anubis policy. Run through ./run.sh.
 
-Every request goes client -> Traefik -> Anubis -> backend. Outcomes:
-  allow      the request reached the backend
+Every request goes client -> Traefik -> Anubis -> backend. Expected outcomes:
+  allow      the backend gave its real answer for that endpoint (see FORGEJO)
   deny       Anubis answered 403
   challenge  Anubis redirected to its challenge page
+  withheld   challenge, or Anubis refused to build one for this Host (400)
   limited    Traefik answered 429
+Anything else, such as a 404 from Traefik or the backend, matches none of them.
 """
 
 import base64
@@ -19,7 +21,10 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 GIT, GTS, APP = "git.domain.tld", "gts.domain.tld", "app.domain.tld"
-AUTH = "Basic " + base64.b64encode(b"tester:Test-pass-123456").decode()
+PASSWORD = "Test-pass-123456"
+AUTH = "Basic " + base64.b64encode(("tester:" + PASSWORD).encode()).decode()
+CALLBACK = "https://app.domain.tld/callback"
+MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 UNKNOWN = "acme-sync/1.0"
@@ -32,6 +37,12 @@ CHATGPT = "Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)"
 PERPLEXITY = "Mozilla/5.0 (compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)"
 MISTRAL = "Mozilla/5.0 (compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)"
 CCBOT = "CCBot/2.0 (https://commoncrawl.org/faq/)"
+# Huawei handsets: ordinary people, not Huawei Cloud.
+HUAWEI_BROWSER = ("Mozilla/5.0 (Linux; Android 10; ELE-L29; HMSCore 6.12.0.302) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/114.0.0.0 HuaweiBrowser/14.0.5.303 Mobile Safari/537.36")
+HUAWEI_CHROME = ("Mozilla/5.0 (Linux; Android 9; HUAWEI VOG-L29) AppleWebKit/537.36 "
+                 "(KHTML, like Gecko) Chrome/88.0.4324.93 Mobile Safari/537.36")
+HUAWEI_APP = "Dalvik/2.1.0 (Linux; U; Android 10; ELE-L29 Build/HUAWEIELE-L29)"
 
 # Addresses claimed through the trusted "sim" network. Taken from the range
 # lists shipped with Anubis v1.28.2; refresh them if an upgrade moves them.
@@ -42,6 +53,57 @@ IP_PERPLEXITY = "44.208.221.197"
 IP_MISTRAL = "20.240.160.161"
 IP_CCBOT = "3.41.188.33"
 IP_OTHER = "93.184.216.34"
+
+# What Forgejo answers when a request gets through: path -> (status, body marker).
+# {sha} is filled in by setup(). An "allow" for a path not listed here fails.
+FORGEJO = {
+    "/": (200, b"<title>Forgejo"),
+    "/tester": (200, b"<title>tester - "),
+    "/tester/demo": (200, b"<title>tester/demo - "),
+    "/tester/demo?go-get=1": (200, b'name="go-import"'),
+    "/tester/demo.rss": (200, b"<rss"),
+    "/tester/demo/issues": (200, b"<title>Issues - tester/demo"),
+    "/tester/demo/issues/1": (200, b"<title>#1 - first issue"),
+    "/tester/demo/pulls": (200, b"<title>Pull requests - tester/demo"),
+    "/tester/demo/pulls/2.diff": (200, b"diff --git"),
+    "/tester/demo/pulls/2.patch": (200, b"Subject: "),
+    "/tester/demo/pulls/2/files": (200, b"<title>#2 - first pr"),
+    "/tester/demo/releases": (200, b"<title>Releases - tester/demo"),
+    "/tester/demo/releases/download/v1/src": (200, b"release asset"),
+    "/tester/demo/src/branch/main": (200, b"<title>tester/demo - "),
+    "/tester/demo/raw/branch/main/README.md": (200, b"# demo"),
+    "/tester/demo/media/branch/main/README.md": (200, b"# demo"),
+    "/tester/demo/blame/branch/main/README.md": (200, b"<title>tester/demo - "),
+    "/tester/demo/render/branch/main/README.md": (200, b"user-content-demo"),
+    "/tester/demo/find/branch/main": (200, b"<title>tester/demo - "),
+    "/tester/demo/search?q=demo": (200, b"<title>tester/demo - "),
+    "/tester/demo/commits/branch/main": (200, b"<title>tester/demo - "),
+    "/tester/demo/commit/{sha}": (200, b"<title>Initial commit"),
+    "/tester/demo/compare/main...main": (200, b"<title>Comparing "),
+    "/tester/demo/graph": (200, b"<title>Commit graph - "),
+    "/tester/demo/activity": (200, b"<title>Activity - "),
+    "/tester/demo/archive/main.tar.gz": (200, b"\x1f\x8b"),
+    "/explore/code?q=demo": (200, b"<title>Explore - "),
+    "/explore/repos": (200, b"<title>Explore - "),
+    "/user/login": (200, b'name="password"'),
+    "/user/avatar/tester/64": (303, b"/avatars/"),
+    "/assets/css/index.css": (200, b".CodeMirror"),
+    "/robots.txt": (200, b"robots.txt"),
+    "/tester/demo.git/HEAD": (200, b"ref: refs/heads/main"),
+    "/tester/demo.git/info/refs?service=git-upload-pack": (200, b"# service=git-upload-pack"),
+    "/tester/demo/info/refs?service=git-upload-pack": (200, b"# service=git-upload-pack"),
+    "/v2/tester/search/manifests/latest": (200, b'"schemaVersion"'),
+    "/login/oauth/access_token": (200, b'"access_token"'),
+    "/login/oauth/userinfo": (200, b'"preferred_username":"tester"'),
+    "/login/oauth/keys": (200, b'"keys"'),
+    "/login/oauth/introspect": (200, b'"active":true'),
+    "/api/v1/version": (200, b'"version"'),
+    "/api/forgejo/v1/version": (200, b'"version"'),
+    "/api/v1/repos/tester/demo": (200, b'"full_name":"tester/demo"'),
+    "/api/v1/repos/tester/demo/releases": (200, b'"tag_name":"v1"'),
+    "/api/v1/repos/tester/demo/raw/README.md": (200, b"# demo"),
+    "/api/v1/repos/tester/demo/archive/main.tar.gz": (200, b"\x1f\x8b"),
+}
 
 ctx = ssl._create_unverified_context()
 passed = 0
@@ -67,21 +129,38 @@ def request(path, ua, host=GIT, method="GET", net="public", ip=None, headers=Non
             conn.putheader("Content-Length", str(len(body)))
         conn.endheaders(body)
         r = conn.getresponse()
-        return r.status, dict(r.getheaders()), r.read()
+        reply = dict(r.getheaders())
+        reply["All-Cookies"] = r.headers.get_all("Set-Cookie") or []
+        return r.status, reply, r.read()
     finally:
         conn.close()
 
 
-def outcome(status, headers):
+def outcome(status, headers, body=b""):
     if status in (302, 307) and "/.within.website/" in headers.get("Location", ""):
         return "challenge"
-    if status == 403:
+    # Anubis clears its cookie on a deny; a 403 from the backend does not count
+    if status == 403 and "techaro.lol-anubis" in headers.get("Set-Cookie", ""):
         return "deny"
+    if status == 400 and b"Redirect domain not allowed" in body:
+        return "refused"
     if status == 429:
         return "limited"
-    if status >= 500 or status == 401:
-        return "error-%d" % status
-    return "allow"
+    return "status-%d" % status
+
+
+def verdict(path, host, method, status, headers, body):
+    """Like outcome(), but "allow" if this is the backend's real answer."""
+    got = outcome(status, headers, body)
+    if not got.startswith("status-"):
+        return got
+    if host.lower().lstrip("[").startswith("git."):
+        want_status, marker = FORGEJO.get(path, (None, None))
+    else:  # whoami echoes the request line it received
+        want_status, marker = 200, ("%s %s HTTP/1.1" % (method, path)).encode()
+    if status == want_status and (method == "HEAD" or marker in body):
+        return "allow"
+    return got
 
 
 def check(name, ok, detail=""):
@@ -93,17 +172,11 @@ def check(name, ok, detail=""):
 
 
 def expect(group, want, path, ua, **kw):
-    status, headers, _ = request(path, ua, **kw)
-    got = outcome(status, headers)
-    extra = " ".join("%s=%s" % (k, v) for k, v in kw.items() if k != "body")
-    check(group, got == want, "%s %r %s: want %s, got %s (%d)" % (path, ua, extra, want, got, status))
-
-
-def expect_passed_anubis(group, path, ua, **kw):
-    """For endpoints where the backend itself answers 401."""
-    status, headers, _ = request(path, ua, **kw)
-    got = outcome(status, headers)
-    check(group, got in ("allow", "error-401"), "%s %r: %s (%d)" % (path, ua, got, status))
+    status, headers, body = request(path, ua, **kw)
+    got = verdict(path, kw.get("host", GIT), kw.get("method", "GET"), status, headers, body)
+    ok = got in ("challenge", "refused") if want == "withheld" else got == want
+    extra = " ".join("%s=%r" % (k, v) for k, v in kw.items() if k not in ("body", "headers"))
+    check(group, ok, "%s %r %s: want %s, got %s (%d)" % (path, ua, extra, want, got, status))
 
 
 def api(method, path, payload=None):
@@ -111,12 +184,96 @@ def api(method, path, payload=None):
                    headers={"Authorization": AUTH, "Content-Type": "application/json"})
 
 
+def created(result, *also):
+    status, _, body = result
+    assert status in (200, 201, 202) + also, (status, body[:300])
+    return body
+
+
 def setup():
-    status, _, body = api("POST", "/api/v1/user/repos", {"name": "demo", "auto_init": True, "default_branch": "main"})
-    assert status in (201, 409), (status, body)
-    api("POST", "/api/v1/repos/tester/demo/issues", {"title": "first issue", "body": "hello"})
-    _, _, body = api("GET", "/api/v1/repos/tester/demo/commits?limit=1")
-    return json.loads(body)[0]["sha"]
+    """Create everything FORGEJO expects to exist. Safe to run again."""
+    repo = "/api/v1/repos/tester/demo"
+    status, _, _ = request(repo, "setup/1.0")
+    if status == 404:
+        created(api("POST", "/api/v1/user/repos", {"name": "demo", "auto_init": True, "default_branch": "main"}))
+        created(api("POST", repo + "/issues", {"title": "first issue", "body": "hello"}))
+        created(api("POST", repo + "/contents/new.txt",
+                    {"content": base64.b64encode(b"new\n").decode(), "branch": "main", "new_branch": "feature"}))
+        created(api("POST", repo + "/pulls", {"head": "feature", "base": "main", "title": "first pr"}))
+        release = json.loads(created(api("POST", repo + "/releases", {"tag_name": "v1", "name": "v1"})))
+        part = (b'--x\r\nContent-Disposition: form-data; name="attachment"; filename="src"\r\n\r\n'
+                b"release asset\r\n--x--\r\n")
+        created(request("%s/releases/%d/assets?name=src" % (repo, release["id"]), "setup/1.0", method="POST",
+                        body=part, headers={"Authorization": AUTH,
+                                            "Content-Type": "multipart/form-data; boundary=x"}))
+        push_manifest()
+    commits = json.loads(created(api("GET", repo + "/commits?limit=1&sha=main")))
+    sha = commits[0]["sha"]
+    for table_path in [p for p in FORGEJO if "{sha}" in p]:
+        FORGEJO[table_path.format(sha=sha)] = FORGEJO[table_path]
+    return sha
+
+
+def push_manifest():
+    """A minimal image in the container registry, tester/search:latest."""
+    config = b"{}"
+    digest = "sha256:" + hashlib.sha256(config).hexdigest()
+    created(request("/v2/tester/search/blobs/uploads?digest=" + digest, "setup/1.0", method="POST", body=config,
+                    headers={"Authorization": AUTH, "Content-Type": "application/octet-stream"}))
+    entry = {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": digest, "size": len(config)}
+    manifest = json.dumps({"schemaVersion": 2, "mediaType": MANIFEST_TYPE, "config": entry, "layers": []})
+    created(request("/v2/tester/search/manifests/latest", "setup/1.0", method="PUT", body=manifest.encode(),
+                    headers={"Authorization": AUTH, "Content-Type": MANIFEST_TYPE}))
+
+
+def oauth_code(client_id):
+    """Sign in and approve the application, as a browser user would."""
+    jar = {}
+
+    def call(path, data=None):
+        headers = {"Cookie": "; ".join("%s=%s" % item for item in jar.items())}
+        body = None
+        if data:
+            body = urllib.parse.urlencode(data).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        status, reply, content = request(path, "setup/1.0", method="POST" if data else "GET",
+                                         headers=headers, body=body)
+        for cookie in reply["All-Cookies"]:
+            name, _, value = cookie.split(";", 1)[0].partition("=")
+            jar[name] = value
+        return status, reply, content
+
+    call("/user/login", {"user_name": "tester", "password": PASSWORD})
+    grant = {"client_id": client_id, "redirect_uri": CALLBACK, "response_type": "code",
+             "scope": "openid profile", "state": "s"}
+    status, headers, body = call("/login/oauth/authorize?" + urllib.parse.urlencode(grant))
+    if status == 200:  # consent page, first time only
+        status, headers, body = call("/login/oauth/grant", dict(grant, nonce="", granted="true"))
+    location = headers.get("Location", "")
+    assert location.startswith(CALLBACK), (status, location, body[:300])
+    return urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["code"][0]
+
+
+def oauth_tests():
+    """The browserless OAuth endpoints, through a complete authorization code flow."""
+    app = json.loads(created(api("POST", "/api/v1/user/applications/oauth2",
+                                 {"name": "policy-test", "redirect_uris": [CALLBACK], "confidential_client": True})))
+    client = {"client_id": app["client_id"], "client_secret": app["client_secret"]}
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    data = dict(client, grant_type="authorization_code", redirect_uri=CALLBACK, code=oauth_code(app["client_id"]))
+    status, headers, body = request("/login/oauth/access_token", "okhttp/4.12", method="POST", headers=form,
+                                    body=urllib.parse.urlencode(data).encode())
+    got = verdict("/login/oauth/access_token", GIT, "POST", status, headers, body)
+    check("oauth", got == "allow", "access_token: %s %r" % (got, body[:200]))
+    if got != "allow":
+        return
+    token = json.loads(body)["access_token"]
+    expect("oauth", "allow", "/login/oauth/userinfo", "okhttp/4.12", headers={"Authorization": "Bearer " + token})
+    expect("oauth", "allow", "/login/oauth/keys", "okhttp/4.12")
+    basic = base64.b64encode(("%(client_id)s:%(client_secret)s" % client).encode()).decode()
+    expect("oauth", "allow", "/login/oauth/introspect", "okhttp/4.12", method="POST",
+           headers=dict(form, Authorization="Basic " + basic),
+           body=urllib.parse.urlencode({"token": token}).encode())
 
 
 def access_table_tests():
@@ -153,14 +310,14 @@ def policy_tests(sha):
               "/tester/demo/find/branch/main", "/tester/demo/search?q=demo", "/explore/code?q=demo",
               "/tester/demo/commits/branch/main", "/tester/demo/commit/" + sha,
               "/tester/demo/compare/main...main", "/tester/demo/graph", "/tester/demo/activity",
-              "/tester/demo/pulls/1.diff", "/tester/demo/pulls/1.patch", "/tester/demo/pulls/1/files"]
+              "/tester/demo/pulls/2.diff", "/tester/demo/pulls/2.patch", "/tester/demo/pulls/2/files"]
     archive = ["/tester/demo/archive/main.tar.gz"]
     # Spellings Forgejo serves as the same files.
     evasions = ["//tester/demo/raw/branch/main/README.md", "/tester//demo//raw/branch/main/README.md",
                 "/tester/demo/%72aw/branch/main/README.md", "/tester/demo/issues/../raw/branch/main/README.md",
                 "/tester/demo/issues/%2e%2e/raw/branch/main/README.md", "/./tester/demo/raw/branch/main/README.md",
                 "/api/../tester/demo/raw/branch/main/README.md", "/tester/demo.git/raw/branch/main/README.md",
-                "/tester/demo/raw/branch/main/README.md/", "//tester/demo/pulls//1/files"]
+                "/tester/demo/raw/branch/main/README.md/", "//tester/demo/pulls//2/files"]
 
     # --- anonymous API access ---
     api_paths = ["/api/v1/version", "/api/forgejo/v1/version", "/api/v1/repos/tester/demo",
@@ -171,9 +328,7 @@ def policy_tests(sha):
             expect("api-anonymous", "allow", path, ua)
         expect("api-private-client", "allow", path, CURL, net="private")
     expect("api-huawei-handset", "allow", "/api/v1/version", "Dalvik/2.1.0 (Linux; Android 10; HUAWEI)")
-    for method, path in (("POST", "/login/oauth/access_token"), ("GET", "/login/oauth/userinfo"),
-                         ("GET", "/login/oauth/keys"), ("POST", "/login/oauth/introspect")):
-        expect_passed_anubis("oauth", path, "okhttp/4.12", method=method)
+    oauth_tests()
 
     # --- abusive networks and crawlers beat every allow ---
     for ip in (IP_ALIBABA, IP_HUAWEI):
@@ -186,7 +341,20 @@ def policy_tests(sha):
     for ua in ("sqlmap/1.8", "Mozilla/5.0 (compatible; Bytespider)", "Mozilla/5.0 (compatible; SemrushBot/7~bl)"):
         expect("abusive-agent-api", "deny", "/api/v1/version", ua)
         expect("abusive-agent-web", "deny", "/tester/demo", ua)
-    expect("vendor-agent-web", "deny", "/tester/demo", "AliyunSecBot")
+    for ua in ("AliyunSecBot", "Mozilla/5.0 (compatible; Alibaba)", "HuaweiCloud-Spider/1.0",
+               "Mozilla/5.0 (compatible; Tencent)"):
+        expect("vendor-agent-web", "deny", "/tester/demo", ua)
+
+    # --- Huawei handsets are ordinary clients ---
+    for ua in (HUAWEI_BROWSER, HUAWEI_CHROME):
+        expect("handset-open", "allow", "/tester/demo", ua)
+        expect("handset-source", "challenge", "/tester/demo/src/branch/main", ua)
+        expect("handset-login", "challenge", "/user/login", ua)
+        expect("handset-app", "challenge", "/", ua, host=APP)
+    expect("handset-app-client", "allow", "/tester/demo", HUAWEI_APP)
+    expect("handset-app-client-source", "deny", "/tester/demo/src/branch/main", HUAWEI_APP)
+    for ua in (HUAWEI_BROWSER, HUAWEI_APP):
+        expect("handset-from-cloud-network", "deny", "/tester/demo", ua, ip=IP_HUAWEI)
 
     # --- open pages ---
     for path in open_paths:
@@ -215,7 +383,8 @@ def policy_tests(sha):
                      ("/v2/tester/search/manifests/latest", "docker/28.0"),
                      ("/tester/demo?go-get=1", GO),
                      ("/assets/css/index.css", UNKNOWN)):
-        expect_passed_anubis("not-expensive", path, ua)
+        auth = {"Authorization": AUTH} if path.startswith("/v2/") else {}
+        expect("not-expensive", "allow", path, ua, headers=auth)
 
     # --- verifiable assistants: Forgejo, read-only, collaboration + source ---
     for ua, ip in ((CHATGPT, IP_OPENAI), (PERPLEXITY, IP_PERPLEXITY), (MISTRAL, IP_MISTRAL)):
@@ -280,14 +449,53 @@ def policy_tests(sha):
         expect("app-infra", "allow", "/", ua, host=APP)
 
 
-def solve_challenge(path, net):
+def host_variants(name):
+    """Other Host spellings that Traefik routes to the same service as `name`."""
+    return [name + ":443", name.upper(), name.title(), name + ".", name + ".:443", name.upper() + ".:8443",
+            name + ":80", name + ":8443", name + ":", name + ":abc", "[%s]:443" % name, "[%s.]:1" % name]
+
+
+def host_variant_tests():
+    raw = "/tester/demo/raw/branch/main/README.md"
+    src_path = "/tester/demo/src/branch/main"
+    expensive = [raw, src_path, "/tester/demo/archive/main.tar.gz", "/tester/demo/pulls/2.diff",
+                 "/explore/code?q=demo"]
+    for host in host_variants(GIT):
+        for path in expensive:
+            for ua in (UNKNOWN, CURL, GO, GATUS, CLAUDE, None):
+                expect("variant-expensive", "deny", path, ua, host=host)
+            expect("variant-expensive-browser", "withheld", path, BROWSER, host=host)
+            expect("variant-good-crawler", "allow", path, CCBOT, ip=IP_CCBOT, host=host)
+        expect("variant-evasion", "deny", "/" + raw, UNKNOWN, host=host)
+        expect("variant-spoofed-ccbot", "deny", raw, CCBOT, host=host)
+        for ua in (CURL, BROWSER, UNKNOWN):
+            expect("variant-api", "allow", "/api/v1/version", ua, host=host)
+        for ua in (BROWSER, UNKNOWN, CLAUDE):
+            expect("variant-open", "allow", "/tester/demo", ua, host=host)
+        expect("variant-assets", "allow", "/assets/css/index.css", BROWSER, host=host)
+        expect("variant-claude-write", "deny", "/tester/demo/issues", CLAUDE, method="POST", host=host)
+        expect("variant-assistant-read", "allow", src_path, CHATGPT, ip=IP_OPENAI, host=host)
+        expect("variant-assistant-scope", "deny", "/user/login", CHATGPT, ip=IP_OPENAI, host=host)
+        expect("variant-assistant-write", "deny", "/tester/demo/issues", CHATGPT, ip=IP_OPENAI,
+               method="POST", host=host)
+    for host in host_variants(GTS):
+        expect("variant-gts", "allow", "/inbox", "undici", method="POST", host=host)
+        expect("variant-gts-worker", "allow", "/inbox", "undici", method="POST", host=host,
+               headers={"CF-Worker": "x.example"})
+    # Traefik 3.8 routes neither of these; whatever answers must not be the file.
+    for host in (GIT + "..", "[%s]" % GIT):
+        status, _, body = request(raw, UNKNOWN, host=host)
+        check("variant-unrouted", status in (403, 404) and b"# demo" not in body, "%r: %d" % (host, status))
+
+
+def solve_challenge(path, net, ua=BROWSER):
     """Run the whole browser flow and return (final status, body, cookie)."""
     browser = {"Accept": "text/html"}
-    status, headers, _ = request(path, BROWSER, net=net, headers=browser)
+    status, headers, _ = request(path, ua, net=net, headers=browser)
     assert outcome(status, headers) == "challenge", "no challenge: %d %s" % (status, headers)
     location = urllib.parse.urlsplit(headers["Location"])
     page_path = location.path + "?" + location.query
-    status, headers, body = request(page_path, BROWSER, net=net, headers=browser)
+    status, headers, body = request(page_path, ua, net=net, headers=browser)
     assert status in (200, 401), "challenge page: %d %s" % (status, headers.get("Location"))
     cookies = cookie_of(headers)
     raw = re.search(rb'<script id="anubis_challenge" type="application/json">(.*?)</script>', body, re.S)
@@ -302,11 +510,11 @@ def solve_challenge(path, net):
     redir = urllib.parse.parse_qs(location.query)["redir"][0]
     query = urllib.parse.urlencode({"id": challenge["id"], "response": digest, "nonce": nonce,
                                     "redir": redir, "elapsedTime": 1500})
-    status, headers, body = request("/.within.website/x/cmd/anubis/api/pass-challenge?" + query, BROWSER,
+    status, headers, body = request("/.within.website/x/cmd/anubis/api/pass-challenge?" + query, ua,
                                     net=net, headers=dict(browser, Cookie=cookies))
     assert status in (302, 303, 307), "pass-challenge: %d %s" % (status, body[:300])
     cookies = cookie_of(headers)
-    status, headers, body = request(path, BROWSER, net=net, headers=dict(browser, Cookie=cookies))
+    status, headers, body = request(path, ua, net=net, headers=dict(browser, Cookie=cookies))
     return status, body, cookies
 
 
@@ -330,12 +538,17 @@ def browser_flow_tests():
             # the cookie does not open the route to a non-browser User-Agent
             expect("cookie-wrong-agent", "deny", "/tester/demo/src/branch/main", UNKNOWN,
                    net=net, headers={"Cookie": cookie})
+    try:
+        status, body, _ = solve_challenge("/tester/demo/src/branch/main", "public", HUAWEI_BROWSER)
+        check("browser-flow", status == 200 and b"README.md" in body, "Huawei handset: %d" % status)
+    except AssertionError as e:
+        check("browser-flow", False, "Huawei handset: %s" % e)
 
 
 def burst(count, path, ua, parallel=1, **kw):
     def one(_):
-        status, headers, _body = request(path, ua, **kw)
-        return outcome(status, headers)
+        status, headers, body = request(path, ua, **kw)
+        return verdict(path, kw.get("host", GIT), "GET", status, headers, body)
 
     with ThreadPoolExecutor(parallel) as pool:
         return list(pool.map(one, range(count)))
@@ -346,6 +559,10 @@ def ratelimit_tests():
     raw = "/tester/demo/raw/branch/main/README.md"
     got = burst(20, raw, CCBOT, ip=IP_CCBOT)
     check("limit-web-exempt-client", got.count("allow") >= 3 and "limited" in got, str(got))
+    # the limiter's router matches the same Host spellings as the Forgejo router
+    for host in (GIT.upper() + ".:8443", "[%s]:443" % GIT):
+        got = burst(20, raw, CCBOT, ip=IP_CCBOT, host=host)
+        check("limit-host-variant", "limited" in got and set(got) <= {"allow", "limited"}, "%s %s" % (host, got))
     # Anubis runs before the limiter: denied requests stay 403, not 429
     got = burst(20, raw, UNKNOWN, ip=IP_CCBOT)
     check("limit-after-anubis", got == ["deny"] * 20, str(got))
@@ -376,9 +593,12 @@ def main():
             pass
         time.sleep(1)
     sha = setup()
+    if phase == "ratelimit":
+        time.sleep(6)  # setup() used part of the API bucket
     if phase == "policy":
         access_table_tests()
         policy_tests(sha)
+        host_variant_tests()
         browser_flow_tests()
     elif phase == "ratelimit":
         ratelimit_tests()
