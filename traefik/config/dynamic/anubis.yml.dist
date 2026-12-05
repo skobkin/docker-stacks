@@ -9,6 +9,12 @@ http:
         address: "http://anubis:8923/.within.website/x/cmd/anubis/api/check"
         trustForwardHeader: true
         maxResponseBodySize: 8192
+        # Only these request headers reach Anubis (Traefik adds X-Real-Ip and
+        # the X-Forwarded-* values itself). Two kinds:
+        # - set by Traefik, which overwrites what an untrusted client sends:
+        #   X-Forwarded-*, X-Real-Ip. Rules may ALLOW based on these.
+        # - sent by the client and trivially spoofed: everything else. Rules
+        #   must only ever use them to add suspicion or deny.
         authRequestHeaders:
           - "Accept"
           - "Cookie"
@@ -19,6 +25,14 @@ http:
           - "X-Forwarded-Host"
           - "X-Forwarded-Uri"
           - "X-Forwarded-For"
+          # Used by upstream and local DENY/WEIGH rules (Lightpanda and
+          # Cloudflare Workers).
+          - "Sec-Ch-Ua"
+          - "Cf-Worker"
+          # Cf-Ray, Cf-Visitor, Cf-Ew-Via and Cdn-Loop are left out on purpose:
+          # behind the Cloudflare proxy every request carries them, and the
+          # upstream rule that reads them would then challenge everything,
+          # including Git clients. Add them only if Cloudflare never fronts you.
 
   # Wildcard catch-all router that serves the Anubis challenge page and
   # its static assets on every host that routes through this Traefik

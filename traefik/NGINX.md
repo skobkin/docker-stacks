@@ -87,6 +87,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -185,6 +186,8 @@ TRAEFIK_ENTRYPOINTS_WEBSECURE_FORWARDEDHEADERS_TRUSTEDIPS=
 ```
 
 Do not trust arbitrary sources there. Set those only to the real source IPs Traefik sees from your host Nginx path.
+
+Traefik keeps the `X-Real-IP` a trusted proxy sends, so Nginx must overwrite it (as in the HTTP fallback above), otherwise a client can choose its own address. Services that act on client addresses, such as [Anubis](../anubis/README.md#client-addresses-and-proxies), depend on it. The HTTPS SNI split is a TCP pass-through: Traefik sees Nginx's address for every client unless PROXY protocol is set up on both ends.
 
 ## 5. Migration workflow
 
