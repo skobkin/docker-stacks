@@ -73,6 +73,8 @@ services:
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__security__INSTALL_LOCK: "true"
       FORGEJO__server__ROOT_URL: https://git.domain.tld/
+      # without it /explore/code does not exist
+      FORGEJO__indexer__REPO_INDEXER_ENABLED: "true"
     labels:
       anubis-policy-test: "true"
     tmpfs:
