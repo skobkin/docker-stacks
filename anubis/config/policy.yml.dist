@@ -188,13 +188,13 @@ bots:
   # Cf-Visitor, Cf-Ew-Via and Cdn-Loop deliberately are not.
   - import: (data)/bots/_deny-pathological.yaml
 
-  # Cloud vendor names in the User-Agent. Below the API on purpose: "Huawei"
-  # also appears in the User-Agent of Huawei phones, so it must not cut off API
-  # clients. The source ranges are denied above regardless of User-Agent.
+  # Cloud vendor names in the User-Agent. A bare "Huawei" is deliberately not
+  # matched: Huawei phones and their browser send it. The cloud source ranges
+  # are denied above regardless of User-Agent.
   - name: abusive-cloud-vendor-agents
     action: DENY
     user_agent_regex: >-
-      (?i)(?:Alibaba|Aliyun|Huawei|HuaweiCloud|Tencent)
+      (?i)(?:Alibaba|Aliyun|HuaweiCloud|Tencent)
 
   # AI training scrapers that no imported upstream list covers (they are only
   # in upstream's ai-robots-txt.yaml, which also blocks user-directed tools and
