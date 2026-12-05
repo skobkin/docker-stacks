@@ -45,7 +45,7 @@ Two changes in `traefik/config/dynamic/anubis.yml.dist`:
 ### Migration
 
 1. Replace the rules in the live `anubis/config/policy.yml` with those of `policy.yml.dist`, keeping their order, and re-apply your own rules. Replace **every** `git\\.domain\\.tld` and `gts\\.domain\\.tld` with your hostnames: the Forgejo one appears in `forgejo-api` and again in `forgejo-assistants-scope`.
-2. In rules of your own that use `host` or `method`, switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`, guarding the latter with `"X-Forwarded-Method" in headers &&`. Such rules never matched before and will start matching.
+2. In rules of your own that use `host` or `method`, switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`, guarding the latter with `"X-Forwarded-Method" in headers &&`. Match the host with the pattern from the header of `policy.yml.dist`, which accepts every spelling Traefik routes (upper case, ports, trailing dot). Such rules never matched before and will start matching.
 3. If scripts, runners or monitors download from the web `raw/` or `archive/` routes, move them to the API or list their addresses in `forgejo-trusted-automation`.
 4. Recreate the container with `docker compose up -d --force-recreate` in the anubis stack. A plain `up -d` keeps the old policy running.
 
