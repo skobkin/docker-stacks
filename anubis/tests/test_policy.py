@@ -110,7 +110,8 @@ passed = 0
 failures = []
 
 
-def request(path, ua, host=GIT, method="GET", net="public", ip=None, headers=None, body=None):
+def send(path, ua, host=GIT, method="GET", net="public", ip=None, headers=None, body=None):
+    """Send a request and return the connection, without reading the response."""
     if ip:  # only the sim network is trusted to say who it is
         net = "sim"
     h = {"Host": host}
@@ -128,6 +129,15 @@ def request(path, ua, host=GIT, method="GET", net="public", ip=None, headers=Non
         if body is not None:
             conn.putheader("Content-Length", str(len(body)))
         conn.endheaders(body)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def request(path, ua, **kw):
+    conn = send(path, ua, **kw)
+    try:
         r = conn.getresponse()
         reply = dict(r.getheaders())
         reply["All-Cookies"] = r.headers.get_all("Set-Cookie") or []
@@ -579,8 +589,42 @@ def ratelimit_tests():
 
 def inflight_tests():
     """run.sh sets MAX_INFLIGHT=1 and generous per-client limits for this phase."""
+    inflight_bucket_tests()
     got = burst(60, "/tester/demo/archive/main.tar.gz", CCBOT, parallel=20, ip=IP_CCBOT)
     check("limit-inflight", "allow" in got and "limited" in got, str(sorted(set(got))))
+
+
+def inflight_bucket_tests():
+    """Each route class has one bucket, however the client spells the host."""
+    web = ("/tester/demo/raw/branch/main/README.md", CCBOT, {"ip": IP_CCBOT})
+    api_route = ("/api/v1/repos/tester/demo/raw/README.md", CURL, {})
+    for name, (path, ua, kw), other in (("web", web, api_route), ("api", api_route, web)):
+        for holder in (GIT, GIT.upper() + ".:8443"):
+            # the body never arrives, so this request keeps the only slot
+            held = send(path, ua, host=holder, headers={"Content-Length": "1"}, **kw)
+            group = "inflight-%s held by %s" % (name, holder)
+            try:
+                time.sleep(1)
+                for host in [GIT] + host_variants(GIT):
+                    expect(group, "limited", path, ua, host=host, **kw)
+                # a client cannot pick its own bucket
+                for headers in ({"X-Forgejo-Limit-Bucket": "mine"},
+                                {"X-Forgejo-Limit-Bucket": "mine", "Connection": "X-Forgejo-Limit-Bucket"}):
+                    expect(group, "limited", path, ua, headers=headers, **kw)
+                # the other route class has its own bucket
+                expect(group, "allow", other[0], other[1], **other[2])
+            finally:
+                held.close()
+            time.sleep(1)
+            expect(group + ", released", "allow", path, ua, **kw)
+    held = send(api_route[0], CURL, headers={"Content-Length": "1"})
+    try:
+        time.sleep(1)
+        # shared by all clients, not one per address
+        expect("inflight-other-client", "limited", api_route[0], CURL, net="private", host=GIT.upper())
+    finally:
+        held.close()
+        time.sleep(1)
 
 
 def main():
