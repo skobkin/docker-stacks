@@ -74,7 +74,15 @@ The order in the list is the order the middlewares run, and all of them run on e
 
 ## Excluding paths from Anubis (per stack)
 
-The Anubis instance is shared, so path exemptions are expressed as policy-file rules that match the request's host against the protected stack's `TRAEFIK_HOST`. Behind the Traefik `forwardAuth` middleware Anubis evaluates the *auth request*: `path` is restored from `X-Forwarded-Uri` (the default `TARGET=" "` enables this "subrequest mode"), but `host` is the auth address (`anubis:8923`) and `method` is always `GET`. Match the original host with `headers["X-Forwarded-Host"]` and the original method with `headers["X-Forwarded-Method"]` instead. A rule written with `host == "..."` never matches. To exempt a path for a specific stack:
+The Anubis instance is shared, so path exemptions are expressed as policy-file rules that match the request's host against the protected stack's `TRAEFIK_HOST`. Behind the Traefik `forwardAuth` middleware Anubis evaluates the *auth request*: `path` is restored from `X-Forwarded-Uri` (the default `TARGET=" "` enables this "subrequest mode"), but `host` is the auth address (`anubis:8923`) and `method` is always `GET`. Match the original host with `headers["X-Forwarded-Host"]` and the original method with `headers["X-Forwarded-Method"]` instead. A rule written with `host == "..."` never matches.
+
+`X-Forwarded-Host` is the `Host` header exactly as the client sent it, while Traefik's `Host()` rule ignores letter case, any port, one trailing dot and brackets. Match it with the pattern below and change only the hostname. A stricter pattern lets a request for `FORGEJO.example.com` or `forgejo.example.com.` reach the application while skipping your rule, which for a DENY rule is a bypass.
+
+```text
+(?i)^\\[?forgejo\\.example\\.com\\.?\\]?(?::[^:]*)?$
+```
+
+To exempt a path for a specific stack:
 
 1. Find the stack's `TRAEFIK_HOST` from its `.env` (for example `forgejo.example.com`) and the path prefixes you want to exempt (for example `/api/webhooks` and `/.well-known/acme-challenge`).
 2. Edit `config/policy.yml` and add a rule under `bots:` in the "Per-host / per-service machine endpoint bypasses" block. That is below the abusive-network denies (so the exemption does not reopen your service to them) and above the AI, generic-browser and HTTP-library rules:
@@ -84,7 +92,7 @@ The Anubis instance is shared, so path exemptions are expressed as policy-file r
       - name: forgejo-webhooks-exempt
         expression:
           all:
-            - 'headers["X-Forwarded-Host"].matches("^forgejo\\.example\\.com(?::443)?$")'
+            - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?forgejo\\.example\\.com\\.?\\]?(?::[^:]*)?$")'
             - path.startsWith("/api/webhooks")
         action: ALLOW
     ```
@@ -173,6 +181,7 @@ This blocks tools that download raw files or archives over the **web** routes wi
 - Only Alibaba and Huawei Cloud are blocked by address. Tencent Cloud is available as a commented import.
 - Unrecognised User-Agents still reach `/explore` (except code search) and the login pages.
 - `abusive-cloud-vendor-agents` matches `Huawei` in the User-Agent, which includes Huawei phones. They can use the API but get 403 on web pages. Narrow the pattern if that matters to you.
+- Anubis refuses to build a challenge for some unusual `Host` spellings, such as a trailing dot or an explicit port, and answers 400 `Redirect domain not allowed`. Nothing is let through; a browser using such an address has to switch to the normal one.
 - Images embedded in a README or wiki are served from `raw/` and `media/`, so anonymous browsers see them as broken until they have solved a challenge, and `curl`-like clients cannot fetch them.
 - Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API, the GoToSocial federation and API paths, and the well-known routes. If a Worker on a Cloudflare-proxied site forwards visitors to a protected host, they are denied too: remove the `cloudflare-workers` rule or allow that case above it.
 - Assistant fetchers that send a plain browser User-Agent are treated as browsers.
@@ -254,7 +263,7 @@ curl -I https://anubis.example.com/
 ./tests/run.sh
 ```
 
-Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, anonymous API access, assistants, abusive networks, forwarded headers, GoToSocial paths, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`).
+Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, alternative `Host` spellings, anonymous API access, a complete OAuth code flow, assistants, abusive networks, forwarded headers, GoToSocial paths, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`). A request counts as allowed only if the backend gave its real answer for that endpoint, listed in `tests/test_policy.py`.
 
 It needs Docker with Compose, publishes no ports and removes its containers and networks afterwards. While running, it mounts the Docker socket into a read-only socket proxy and creates networks in the documentation ranges `203.0.113.0/24` and `198.51.100.0/24`. It is not part of CI.
 
