@@ -1,0 +1,107 @@
+# Regression test environment for the shipped Anubis policy. Run it with
+# ./run.sh; see the "Regression tests" section in ../README.md.
+#
+# It uses the real policy.yml.dist, the real Traefik anubis.yml.dist and the
+# real Forgejo Traefik labels (including the rate-limit variant). Everything
+# else here is test scaffolding.
+#
+# Three client networks reach Traefik:
+#   private - ordinary private source addresses (LAN, VPN, CI runners)
+#   public  - TEST-NET-3, a genuinely public-looking source address
+#   sim     - TEST-NET-2, trusted by Traefik so tests can claim any source
+#             address (cloud ranges, vendor ranges) via forwarded headers
+name: anubis-policy-test
+
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: "1"
+      NETWORKS: "1"
+      EVENTS: "1"
+      INFO: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [control]
+
+  traefik:
+    image: traefik:${TEST_TRAEFIK_TAG:-v3}
+    command:
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=anubis-policy-test
+      - --providers.docker.constraints=Label(`anubis-policy-test`,`true`)
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls=true
+      - --entrypoints.websecure.forwardedheaders.trustedips=198.51.100.0/24
+      - --log.level=ERROR
+    volumes:
+      - ../../traefik/config/dynamic/anubis.yml.dist:/etc/traefik/dynamic/anubis.yml:ro
+      - ./traefik-test.yml:/etc/traefik/dynamic/test.yml:ro
+    depends_on: [socket-proxy]
+    networks:
+      control: {}
+      traefik: {}
+      private:
+        aliases: [tf-private]
+      public:
+        aliases: [tf-public]
+      sim:
+        aliases: [tf-sim]
+
+  anubis:
+    image: ghcr.io/techarohq/anubis:${TEST_ANUBIS_TAG:-v1.28.2}
+    environment:
+      BIND: ":8923"
+      TARGET: " "
+      POLICY_FNAME: /config/policy.yml
+      PUBLIC_URL: https://git.domain.tld
+      REDIRECT_DOMAINS: git.domain.tld,gts.domain.tld,app.domain.tld
+      COOKIE_DOMAIN: .domain.tld
+    volumes:
+      - ../config/policy.yml.dist:/config/policy.yml:ro
+    networks: [traefik]
+
+  forgejo:
+    extends:
+      file: ../../forgejo/compose.features.yml
+      service: traefik_ratelimit
+    image: codeberg.org/forgejo/forgejo:${TEST_FORGEJO_TAG:-15}
+    environment:
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__server__ROOT_URL: https://git.domain.tld/
+    labels:
+      anubis-policy-test: "true"
+    tmpfs:
+      - /data
+
+  # Stands in for GoToSocial and for an unrelated protected service.
+  whoami:
+    image: traefik/whoami:latest
+    networks: [traefik]
+
+  runner:
+    image: python:3.13-alpine
+    command: ["sleep", "3600"]
+    volumes:
+      - ./test_policy.py:/test_policy.py:ro
+    networks: [private, public, sim]
+
+networks:
+  control: {}
+  traefik:
+    name: anubis-policy-test
+  private: {}
+  public:
+    internal: true
+    ipam:
+      config:
+        - subnet: 203.0.113.0/24
+  sim:
+    internal: true
+    ipam:
+      config:
+        - subnet: 198.51.100.0/24

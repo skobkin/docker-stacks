@@ -1,0 +1,25 @@
+# Test-only Traefik objects: an open access policy (stands in for
+# default-access@file) and routers for the non-Forgejo hosts.
+http:
+  middlewares:
+    test-access:
+      ipAllowList:
+        sourceRange:
+          - "0.0.0.0/0"
+          - "::/0"
+  routers:
+    test-gts:
+      rule: "Host(`gts.domain.tld`)"
+      entrypoints: websecure
+      middlewares: test-access,anubis
+      service: test-whoami
+    test-app:
+      rule: "Host(`app.domain.tld`)"
+      entrypoints: websecure
+      middlewares: test-access,anubis
+      service: test-whoami
+  services:
+    test-whoami:
+      loadBalancer:
+        servers:
+          - url: "http://whoami:80"
