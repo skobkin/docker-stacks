@@ -1,12 +1,14 @@
 ## Anubis bot policy for a multi-service self-hosted instance.
 ##
-## Intent:
-## - allow clearly benign clients and infrastructure probes;
-## - allow maintained upstream list of good search crawlers;
-## - keep API/federation machine endpoints usable;
+## Intent: protect a self-hosted Forgejo from resource exhaustion by aggressive
+## crawlers, especially from abusive cloud networks. Keeping content away from
+## LLM training is not a goal in itself.
+## - allow the maintained upstream list of good search crawlers;
+## - hard-deny abusive networks, scanners and crawlers, also on the APIs;
+## - keep API/federation machine endpoints usable without a challenge;
 ## - open Forgejo collaboration pages to everyone except known bad actors;
-## - challenge suspicious traffic;
-## - hard-deny the really noisy scanner/scraper classes.
+## - keep unrecognised clients off expensive source and history routes;
+## - challenge suspicious traffic.
 ##
 ## Notes:
 ## - Rule order matters. ALLOW/DENY/CHALLENGE are terminal actions.
@@ -31,7 +33,11 @@
 ##   headers && ...'. `host`/`method` themselves only work when Anubis is
 ##   reached directly with no forwardAuth in front.
 ## - Hostnames below (git.domain.tld, gts.domain.tld) are placeholders: replace
-##   them in the live policy.yml.
+##   EVERY occurrence in the live policy.yml (the Forgejo one appears in the
+##   &forgejo-host anchor and again in forgejo-assistants-scope).
+## - Client IPs: remote_addresses rules read X-Real-Ip, which Traefik sets from
+##   the connecting address. If another proxy sits in front of Traefik, see
+##   "Client addresses and proxies" in anubis/README.md.
 ## - Rules use YAML anchors (&name / *name) for the Forgejo host and open-path
 ##   matchers so the shared regexes live in one place. An alias must stay below
 ##   its anchor; keep the anchors on the first rules that define them.
@@ -42,29 +48,73 @@
 ##   ALLOW and DENY rules can key on anything.
 
 bots:
+  # Good crawlers that are expected to respect robots policy:
+  # Google, Apple, Bing, DuckDuckGo, Qwant, Internet Archive, Kagi, Marginalia,
+  # Mojeek, Common Crawl, Wikimedia Citoid, Yandex, etc. Exact contents depend
+  # on your installed Anubis version.
+  #
+  # Keep this first. Some legitimate crawler UAs contain "Mozilla" and may
+  # request deep links, which the rules below would challenge or deny.
+  - import: (data)/crawlers/_allow-good.yaml
+
+  # Common public routes that stay reachable for everyone, including clients the
+  # deny rules catch (upstream maintained): /.well-known/*, favicon, robots.txt,
+  # sitemap.xml.
+  - import: (data)/common/keep-internet-working.yaml
+
+  ###########################################################################
+  # Abusive networks and crawlers.
+  #
+  # Above every other ALLOW rule, including the Forgejo API: these are denied
+  # whatever they ask for. Only unambiguous sources belong here, because a match
+  # also cuts off API, Git and federation access.
+  ###########################################################################
+
+  # Alibaba Cloud and Huawei Cloud source ranges (upstream maintained).
+  - import: (data)/crawlers/alibaba-cloud.yaml
+  - import: (data)/crawlers/huawei-cloud.yaml
+  # Not enabled by default; uncomment if Tencent Cloud ranges hit you too.
+  # - import: (data)/crawlers/tencent-cloud.yaml
+
+  # Lyrenth's AI index crawler (user agent and source ranges).
+  - import: (data)/bots/lyrenth.yaml
+
+  - name: internet-wide-scanners
+    action: DENY
+    user_agent_regex: >-
+      (?i)(?:CensysInspect|zgrab|masscan|Nuclei|sqlmap|Nikto|OpenVAS|Nessus|Acunetix|Qualys|ZmEu|Morfeus|DirBuster|GoBuster|ffuf|wpscan|WhatWeb|Shodan|Palo Alto Networks|Expanse)
+
+  - name: abusive-crawlers
+    action: DENY
+    user_agent_regex: >-
+      (?i)(?:Bytespider|PetalBot|BLEXBot|DataForSeoBot|SeekportBot|SemrushBot|AhrefsBot|DotBot|MJ12bot|Barkrowler)
+
   ###########################################################################
   # Per-host / per-service machine endpoint bypasses.
   #
-  # Put these before generic bot/browser challenge rules. Otherwise server-side
-  # API clients, webhooks, federation delivery, and health checks can get stuck
-  # behind a challenge they cannot solve.
+  # Above the generic bot/browser rules. Otherwise server-side API clients,
+  # webhooks and health checks get stuck behind a challenge they cannot solve.
   ###########################################################################
 
   # Forgejo on git.domain.tld:
-  # - /api and /api/* covers Forgejo API, including commit status updates from CI.
-  # - /login/oauth/access_token is needed by OAuth clients such as CI integrations.
+  # - /api and /api/* covers Forgejo API, including commit status updates from
+  #   CI, update checks, MCP servers and the package registry under /api.
+  # - /login/oauth/{access_token,userinfo,keys,introspect} are the endpoints
+  #   OAuth/OIDC clients call without a browser.
   #
-  # This is intentionally broad for the API. If you expose sensitive unauthenticated
-  # API routes later, narrow this rule by method, source IP, or path.
+  # Intentionally broad: anonymous access stays possible and no credential is
+  # required or trusted (Anubis does not even receive the Authorization header).
+  # Only the networks and crawlers denied above are cut off. To limit load, see
+  # the opt-in rate limit in anubis/README.md.
   #
-  # The host matcher is anchored (&forgejo-host) and reused by every Forgejo
-  # rule below, so the hostname only has to be changed here.
+  # The host matcher is anchored (&forgejo-host) and reused by the Forgejo rules
+  # below.
   - name: forgejo-api
     action: ALLOW
     expression:
       all:
         - &forgejo-host 'headers["X-Forwarded-Host"].matches("^git\\.domain\\.tld(?::443)?$")'
-        - 'path.matches("^/(api(?:/|$)|login/oauth/access_token$)")'
+        - 'path.matches("^/(api(?:/|$)|login/oauth/(?:access_token|userinfo|keys|introspect)$)")'
 
   # Optional: allow Forgejo smart HTTP Git endpoints for non-browser Git clients.
   # Uncomment only if Anubis breaks git clone/fetch/push over HTTPS.
@@ -111,72 +161,35 @@ bots:
   #     - 192.168.1.0/24
   #     - 172.19.0.0/24
 
-  # Good crawlers that are expected to respect robots policy:
-  # Google, Apple, Bing, DuckDuckGo, Qwant, Internet Archive, Kagi, Marginalia,
-  # Mojeek, Common Crawl, Wikimedia Citoid, Yandex, etc. Exact contents depend
-  # on your installed Anubis version.
-  #
-  # Keep this before emergency Forgejo deny rules. Some legitimate crawler UAs
-  # contain "Mozilla" and may request deep links without a Referer.
-  - import: (data)/crawlers/_allow-good.yaml
-
   ###########################################################################
-  # Explicitly allowed non-browser infrastructure clients and public routes.
-  #
-  # Above the known-bad deny block on purpose: these routes (robots.txt,
-  # /.well-known/*, favicon, sitemap) must stay reachable for everyone,
-  # including clients the deny rules catch, and the infrastructure clients keep
-  # the precedence they always had.
-  ###########################################################################
-
-  # Gatus default HTTP check user-agent.
-  # Better: restrict by remote_addresses if this Anubis instance sees Gatus'
-  # real source IP.
-  - name: gatus-default-client
-    user_agent_regex: ^Gatus/1\.0$
-    action: ALLOW
-
-  # Default Go net/http client.
-  # This is intentionally permissive and spoofable. Many bots and throwaway
-  # tools also use this UA. Keep this only if you really want generic Go clients
-  # to bypass challenges.
-  - name: golang-default-client
-    user_agent_regex: ^Go-http-client/(?:1\.1|2\.0)$
-    action: ALLOW
-
-  # Common public routes that should remain reachable (upstream maintained):
-  # /.well-known/*, favicon, robots.txt, sitemap.xml.
-  - import: (data)/common/keep-internet-working.yaml
-
-  ###########################################################################
-  # Known bad actors.
+  # Other known bad actors.
   #
   # Evaluated BEFORE the user-directed-assistant and Forgejo open-paths ALLOW
   # rules below, so that only clients these rules do not catch get the open
-  # treatment. Good crawlers stay allowed via the imports above.
+  # treatment. Good crawlers stay allowed via the imports above. These do NOT
+  # apply to the Forgejo API, which is already allowed.
   ###########################################################################
 
   # Pathological bot/scanner rules maintained upstream. At the time of writing,
-  # this includes headless browsers, us-ai-scraper, Lyrenth, clients without a
-  # User-Agent, Alibaba Cloud, and Huawei Cloud (IP ranges).
+  # this includes headless browsers, us-ai-scraper and clients without a
+  # User-Agent, plus Lyrenth and the cloud ranges already denied above.
   #
   # Some entries are WEIGH-only (Custom-AsyncHttpClient, Cloudflare Worker and
-  # kitesurf) or key on request headers that the Traefik forwardAuth template
-  # does not forward to Anubis (Cf-*, Sec-Ch-Ua, ...). A weight never beats a
-  # terminal ALLOW further down, so the Custom-AsyncHttpClient case is handled
-  # by a local rule below; header-based rules only work once the header is
-  # added to `authRequestHeaders` in traefik/config/dynamic/anubis.yml.
+  # kitesurf). A weight never beats a terminal ALLOW further down, so the
+  # Custom-AsyncHttpClient case is handled by a local rule below.
+  #
+  # Header-based entries see only what traefik/config/dynamic/anubis.yml
+  # forwards: Sec-Ch-Ua (Lightpanda) and Cf-Worker are forwarded; Cf-Ray,
+  # Cf-Visitor, Cf-Ew-Via and Cdn-Loop deliberately are not.
   - import: (data)/bots/_deny-pathological.yaml
 
-  - name: internet-wide-scanners
+  # Cloud vendor names in the User-Agent. Below the API on purpose: "Huawei"
+  # also appears in the User-Agent of Huawei phones, so it must not cut off API
+  # clients. The source ranges are denied above regardless of User-Agent.
+  - name: abusive-cloud-vendor-agents
     action: DENY
     user_agent_regex: >-
-      (?i)(?:CensysInspect|zgrab|masscan|Nuclei|sqlmap|Nikto|OpenVAS|Nessus|Acunetix|Qualys|ZmEu|Morfeus|DirBuster|GoBuster|ffuf|wpscan|WhatWeb|Shodan|Palo Alto Networks|Expanse)
-
-  - name: abusive-cloud-scrapers
-    action: DENY
-    user_agent_regex: >-
-      (?i)(?:Alibaba|Aliyun|Huawei|HuaweiCloud|Tencent|Bytespider|PetalBot|BLEXBot|DataForSeoBot|SeekportBot|SemrushBot|AhrefsBot|DotBot|MJ12bot|Barkrowler)
+      (?i)(?:Alibaba|Aliyun|Huawei|HuaweiCloud|Tencent)
 
   # AI training scrapers that no imported upstream list covers (they are only
   # in upstream's ai-robots-txt.yaml, which also blocks user-directed tools and
@@ -218,21 +231,36 @@ bots:
   # cloud-IP denies.
   ###########################################################################
 
-  # Vendors that publish verified source ranges: upstream ships ALLOW entries
-  # keyed on both the User-Agent and the vendor's IP list, so they cannot be
-  # spoofed. They allow every host and path behind this Anubis, as upstream
-  # intends. These files exist in Anubis v1.28.2; an older image that lacks
-  # them fails to start.
+  # How much an assistant gets depends on whether it can be VERIFIED, not on the
+  # vendor: with published source ranges a User-Agent cannot be borrowed by a
+  # crawler, so more can be opened to it.
+  #
+  # Verifiable assistants (published ranges): Forgejo only, GET/HEAD only,
+  # collaboration and source browsing. Not archives, /explore, or the account
+  # and admin pages. Upstream ships ALLOW entries keyed on User-Agent AND source
+  # ranges, but they apply to every host and method; this DENY narrows them.
+  # The hostname below must match &forgejo-host.
+  - name: forgejo-assistants-scope
+    action: DENY
+    expression:
+      all:
+        - 'userAgent.matches("ChatGPT-User|Perplexity-User|MistralAI-User")'
+        - '!(headers["X-Forwarded-Host"].matches("^git\\.domain\\.tld(?::443)?$") && "X-Forwarded-Method" in headers && headers["X-Forwarded-Method"] in ["GET", "HEAD"] && (path.startsWith("/user/avatar/") || !path.matches("^/+(?:(?:explore|user|admin|org|repo|notifications|login|-)(?:/|$)|[^/]+/+[^/]+/+archive(?:/|$))")))'
+
+  # An assistant User-Agent from an address outside the published ranges does not
+  # match these and is denied by the AI rules further down. The files exist in
+  # Anubis v1.28.2; an older image that lacks them fails to start.
   - import: (data)/clients/openai-chatgpt-user.yaml
   - import: (data)/clients/perplexity-user.yaml
   - import: (data)/clients/mistral-mistralai-user.yaml
 
-  # Claude-User publishes no IP ranges, so it cannot be verified. Allow it on
-  # the Forgejo open paths only, for read-only methods. The token is spoofable;
-  # spoofing it gains nothing beyond what the open rule already gives every
-  # browser, and only skips the AI user-agent denies below. GLM/MiniMax/Kimi
-  # publish no user-directed UA tokens yet; append tokens here as vendors
-  # document them.
+  # Claude-User publishes no IP ranges, so it cannot be verified. It gets the
+  # Forgejo collaboration pages only, for read-only methods, never source,
+  # history, diff or archive routes. The token is spoofable; spoofing it gains
+  # nothing beyond what the open rule already gives every client, and only skips
+  # the AI user-agent denies below. GLM/MiniMax/Kimi publish no user-directed UA
+  # tokens yet; append tokens here as vendors document them. Local coding agents
+  # that use Git or the API are not affected by any of this.
   - name: forgejo-claude-user
     action: ALLOW
     expression:
@@ -241,7 +269,7 @@ bots:
         - '"X-Forwarded-Method" in headers && headers["X-Forwarded-Method"] in ["GET", "HEAD"]'
         - 'userAgent.matches("Claude-User")'
         - &forgejo-not-reserved '!path.matches("^/(?:\\.|(?:explore|user|admin|org|repo|notifications|login|-)(?:/|$))")'
-        - &forgejo-not-expensive-pr '!path.matches("^/[^/]+/[^/]+/pulls/[0-9]+(?:\\.diff|\\.patch|/files|/commits/)")'
+        - &forgejo-not-expensive-pr '!path.matches("^/+[^/]+/+[^/]+/+pulls/+[0-9]+(?:\\.diff|\\.patch|/+files|/+commits/+[^/])")'
         - &forgejo-open-path 'path.matches("^/(?:[^/]+/[^/]+/(?:issues|pulls|releases|wiki)(?:/|$)|[^/]+/[^/]+/(?:releases|tags)\\.(?:atom|rss)$|[^/]+/[^/]+/?$|[^/]+/?$|$)")'
 
   # AI/LLM crawlers. Use the aggressive preset for a small self-hosted site.
@@ -300,8 +328,7 @@ bots:
   #   start with a dot);
   # - pull request diffs and patches (pulls/N/files, pulls/N.diff,
   #   pulls/N.patch, pulls/N/commits/<sha>);
-  # - the expensive source/history routes (src, raw, blame, commits, commit,
-  #   compare, archive, activity, graph; see the section below).
+  # - the expensive source/history routes (see the section below).
   #
   # RE2 has no negative lookahead, so exclusions are separate negated
   # expressions (&forgejo-not-reserved, &forgejo-not-expensive-pr), shared
@@ -346,21 +373,63 @@ bots:
         - *forgejo-open-path
 
   ###########################################################################
-  # Expensive Forgejo routes: src, raw, blame, commits, commit, compare,
-  # archive, activity, graph, and pull request diffs.
+  # Expensive Forgejo routes: source browsing (src, raw, media, render, blame,
+  # blob_excerpt, find, tree-list, search, /explore/code), history (commits,
+  # commit, compare, activity, graph), archives and pull request diffs.
   #
-  # These are NOT matched by the open rules above, so they fall through to the
-  # generic UA-based challenge rules below (browser-like and HTTP-library
-  # clients get a proof-of-work; the challenge cannot be solved by plain
-  # scripts). There is deliberately no path-keyed CHALLENGE rule for them:
-  # Anubis only accepts a solved challenge when the rule that matches the
-  # solve request (path = the original URL) is the rule that matched when the
-  # challenge page was issued (path = /.within.website/). A rule keyed on
-  # host/path matches at the first point but not the second, so the browser
-  # solves the challenge and Anubis answers 403 at /pass-challenge. Only
-  # rules keyed on the client itself (User-Agent, IP, headers) can challenge.
-  # ALLOW and DENY rules have no such binding and may be keyed on path.
+  # These are NOT matched by the open rules above. Without the rule below, a
+  # client with a User-Agent nobody recognises would match nothing and be
+  # allowed. So: everything not already allowed and not browser-like is DENIED
+  # here, and browser-like clients fall through to the challenge rules below.
+  # Good crawlers, verifiable assistants and the API were allowed earlier; Git
+  # over HTTP (info/refs, git-upload-pack, git-receive-pack, LFS) does not use
+  # these paths.
+  #
+  # There is deliberately no path-keyed CHALLENGE rule: Anubis only accepts a
+  # solved challenge when the rule that matches the solve request (path = the
+  # original URL) is the rule that matched when the challenge page was issued
+  # (path = /.within.website/). A rule keyed on host/path matches at the first
+  # point but not the second, so the browser solves the challenge and Anubis
+  # answers 403 at /pass-challenge. Only rules keyed on the client itself
+  # (User-Agent, IP, headers) can challenge. ALLOW and DENY rules have no such
+  # binding and may be keyed on path.
   ###########################################################################
+
+  # Optional: automation on trusted networks that downloads raw files or
+  # archives over the web routes (installers, build tools, CI without a token).
+  # Prefer the API (/api/v1/repos/{owner}/{repo}/raw|archive) where you can.
+  #
+  # - name: forgejo-trusted-automation
+  #   action: ALLOW
+  #   remote_addresses:
+  #     - 192.168.1.0/24
+
+  # Repeated slashes are matched because Forgejo serves "//owner//repo/raw/...".
+  - name: forgejo-expensive-non-browsers
+    action: DENY
+    expression:
+      all:
+        - *forgejo-host
+        - 'path.matches("^/+(?:explore/+code(?:/|$)|[^/]+/+[^/]+/+(?:(?:src|raw|media|render|blame|blob_excerpt|find|tree-list|search|commits|commit|compare|activity|graph|archive)(?:/|$)|pulls/+[0-9]+(?:\\.diff|\\.patch|/+files|/+commits/+[^/])))")'
+        - '!path.matches("^/+(?:\\.|(?:api|v2|assets|user|admin|org|repo|notifications|login|-)/)")'
+        - '!userAgent.matches("Mozilla|Opera")'
+
+  ###########################################################################
+  # Generic infrastructure clients.
+  #
+  # Spoofable User-Agents, so they sit BELOW the deny rules and the expensive
+  # route rule: they cannot borrow their way past either. What they still skip
+  # is the weight-based thresholds. For health checks that need more, allow them
+  # by source address (see example-internal-monitoring near the top).
+  ###########################################################################
+
+  - name: gatus-default-client
+    user_agent_regex: ^Gatus/1\.0$
+    action: ALLOW
+
+  - name: golang-default-client
+    user_agent_regex: ^Go-http-client/(?:1\.1|2\.0)$
+    action: ALLOW
 
   # Optional harsher mode:
   # During a heavy attack, uncomment this to deny *all* direct no-referrer access

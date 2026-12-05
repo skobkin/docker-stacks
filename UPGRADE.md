@@ -1,4 +1,4 @@
-## 2026-12-02 - Traefik/Anubis: challenge page router must outrank stack routers
+## 2026-12-05 - Traefik/Anubis: update the live middleware file
 
 ### Affected stacks
 
@@ -7,13 +7,18 @@
 
 ### Explanation
 
-`traefik/config/dynamic/anubis.yml.dist` defined the `anubis-static` router (`PathPrefix(\`/.within.website/\`)`) with `priority: 1`. Traefik ranks routers by rule length unless a priority is set, so on a protected host the stack's own `Host(...)` router outranked it. A request for the challenge page was matched by the stack router, run through the `anubis` forwardAuth middleware and answered with another redirect to `/.within.website/` whose `redir` parameter nested the previous URL, so the proof-of-work page was never rendered. The router now has `priority: 10000` and sends the challenge page, its assets and the make/pass-challenge calls straight to Anubis. Only paths under `/.within.website/` are affected.
+Two changes in `traefik/config/dynamic/anubis.yml.dist`:
+
+- The `anubis-static` router (`PathPrefix(\`/.within.website/\`)`) had `priority: 1`. Traefik ranks routers by rule length unless a priority is set, so on a protected host the stack's own `Host(...)` router outranked it: the challenge page was sent back through the `anubis` forwardAuth middleware and redirected again, and the proof-of-work page was never rendered. The router now has `priority: 10000`. Only paths under `/.within.website/` are affected.
+- `authRequestHeaders` now includes `Sec-Ch-Ua` and `Cf-Worker`, which deny rules read. Until now those rules never matched.
 
 ### Migration
 
-Copy the `anubis-static` router change from `traefik/config/dynamic/anubis.yml.dist` into the live `traefik/config/dynamic/anubis.yml` (set `priority: 10000`). Traefik's file provider watches the directory, so no restart is needed. Check the result with a browser-like request to a challenged path, for example `curl -sI -A 'Mozilla/5.0' https://forgejo.example.com/explore` followed by the `Location` URL: the second response must be Anubis' `401` challenge page, not another `307`.
+1. Copy both changes into the live `traefik/config/dynamic/anubis.yml`. Traefik watches the directory, so no restart is needed.
+2. If another proxy sits in front of Traefik and is trusted via `forwardedHeaders.trustedIPs`, make it set `X-Real-IP` to the client address (see "Client addresses and proxies" in `anubis/README.md` and `traefik/NGINX.md`).
+3. Check with a browser-like request to a challenged path, for example `curl -sI -A 'Mozilla/5.0' https://forgejo.example.com/explore` followed by the `Location` URL: the second response must be Anubis' challenge page, not another `307`.
 
-## 2026-12-02 - Anubis: host rules fixed; open Forgejo collaboration pages; exempt GoToSocial federation
+## 2026-12-05 - Anubis: host rules fixed; new Forgejo access policy; exempt GoToSocial federation
 
 ### Affected stacks
 
@@ -23,21 +28,26 @@ Copy the `anubis-static` router change from `traefik/config/dynamic/anubis.yml.d
 
 ### Explanation
 
-**Host and method rules never matched before.** Behind the Traefik `forwardAuth` middleware Anubis evaluates the auth request, so `host` is `anubis:8923` and `method` is always `GET`; only `path` is restored from `X-Forwarded-Uri`. Every `host.matches(...)` rule in the old policy (including the `forgejo-api` allow and the Forgejo challenge rules) was therefore always false. `policy.yml.dist` now reads `headers["X-Forwarded-Host"]` and `headers["X-Forwarded-Method"]`, which Traefik sets on every check, so these rules now take effect for the first time.
+**Host and method rules never matched before.** Behind the Traefik `forwardAuth` middleware Anubis evaluates the auth request, so `host` is `anubis:8923` and `method` is always `GET`; only `path` is restored from `X-Forwarded-Uri`. Every `host.matches(...)` rule in the old policy was therefore always false. `policy.yml.dist` now reads `headers["X-Forwarded-Host"]` and `headers["X-Forwarded-Method"]`, so these rules take effect for the first time.
 
-**New Forgejo behaviour.** Forgejo's collaboration surfaces (repo home, profiles, issues, PRs, releases, wiki, static assets) are open to all clients except known bad actors: the known-bad DENY block sits above a new `forgejo-open-collab` ALLOW. `/explore`, the login/registration/password-reset flows, pull request diffs and the expensive source/history routes (`src`, `raw`, `blame`, `commits`, `commit`, `compare`, `archive`, `activity`, `graph`) are not open and stay behind the generic challenge. User-directed AI assistants are allowed: `ChatGPT-User`, `Perplexity-User` and `MistralAI-User` through upstream's source-IP-verified entries (these allow every host and path behind this Anubis and exist in Anubis v1.28.2; an older image that lacks them fails to start), `Claude-User` through a local rule limited to the Forgejo open paths.
+**Forgejo.** See the table in the "Forgejo access policy" section of `anubis/README.md`. Changes that can affect existing clients:
 
-**Removed rules.** The Forgejo-specific `forgejo-challenge-deep-history-pages` and `forgejo-challenge-repo-web-ui` rules are gone. Anubis only accepts a solved challenge when the rule matching the solve request is the rule that matched when the challenge page was issued, so a CHALLENGE rule keyed on host/path answers 403 after the browser solves it once host matching works. The expensive routes are challenged by the generic UA-based rules instead; see the Forgejo section of `anubis/README.md`.
+- Alibaba and Huawei Cloud ranges, scanners and listed crawlers are now denied on the API too. Gatus and `Go-http-client` no longer bypass any deny rule.
+- Collaboration pages are open to everyone not denied; the API stays open without credentials.
+- Source, history, diff, archive and code-search web routes are **denied** to non-browser clients, including `curl`, `Go-http-client`, Gatus and unrecognised User-Agents. Browsers get a proof-of-work. Git over HTTP is unaffected.
+- `ChatGPT-User`, `Perplexity-User` and `MistralAI-User` are allowed from their published ranges, only on Forgejo, only `GET`/`HEAD`, not for archives or account pages. `Claude-User` gets the collaboration pages only. These upstream files exist in Anubis v1.28.2; an older image that lacks them fails to start.
+- The `forgejo-challenge-deep-history-pages` and `forgejo-challenge-repo-web-ui` rules are gone: Anubis only accepts a solved challenge when the same rule matches both the page and the solve request, so they would answer 403 once host matching works.
 
-**Exploit-path deny fixed.** `obvious-exploit-paths` listed `\.git/`, `wp-admin/`, `cgi-bin/`, `boaform/`, `solr/` and `actuator/` with a trailing slash before a `(?:/|$)` suffix, so `/.git/config`, `/wp-admin/install.php`, `/cgi-bin/luci` or `/actuator/health` were never denied. The trailing slashes are gone, which also denies the bare `/solr` and `/actuator`.
+**Other fixes.** `obvious-exploit-paths` now denies paths such as `/.git/config` and `/cgi-bin/luci`. GoToSocial's federation and API endpoints are exempt from challenges.
 
-**GoToSocial.** The previously commented `gotosocial-activitypub-and-api` rule is enabled (below the deny block, with extended coverage for actors, `main-key`, statuses, emoji, the media fileserver and `/oauth/token`/`/oauth/revoke`) so fediverse delivery and Mastodon-compatible apps (for example `okhttp` clients) are not challenged.
+**Optional.** `forgejo` has new `traefik_ratelimit` and `traefik_databases_ratelimit` variants. Nothing changes unless you select one.
 
 ### Migration
 
-1. Mirror the changed rules and their order from `policy.yml.dist` into the live `anubis/config/policy.yml`, replacing the `git.domain.tld` / `gts.domain.tld` placeholders with the real hostnames (the Forgejo hostname only has to be changed in the `&forgejo-host` anchor of `forgejo-api` and in the commented optional rules).
-2. In any rule of your own that uses `host` or `method` (for example `host == "app.example.com"`), switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`; guard `X-Forwarded-Method` with `"X-Forwarded-Method" in headers &&`. Such rules never matched before and will start matching.
-3. Recreate the container with `docker compose up -d --force-recreate` in the anubis stack. Anubis reads the policy at start, and editing the bind-mounted file does not change the service definition, so a plain `docker compose up -d` keeps the old policy running.
+1. Replace the rules in the live `anubis/config/policy.yml` with those of `policy.yml.dist`, keeping their order, and re-apply your own rules. Replace **every** `git\\.domain\\.tld` and `gts\\.domain\\.tld` with your hostnames: the Forgejo one appears in `forgejo-api` and again in `forgejo-assistants-scope`.
+2. In rules of your own that use `host` or `method`, switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`, guarding the latter with `"X-Forwarded-Method" in headers &&`. Such rules never matched before and will start matching.
+3. If scripts, runners or monitors download from the web `raw/` or `archive/` routes, move them to the API or list their addresses in `forgejo-trusted-automation`.
+4. Recreate the container with `docker compose up -d --force-recreate` in the anubis stack. A plain `up -d` keeps the old policy running.
 
 ## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
 
