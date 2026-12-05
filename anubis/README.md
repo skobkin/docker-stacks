@@ -77,7 +77,7 @@ The order in the list is the order the middlewares run, and all of them run on e
 The Anubis instance is shared, so path exemptions are expressed as policy-file rules that match the request's host against the protected stack's `TRAEFIK_HOST`. Behind the Traefik `forwardAuth` middleware Anubis evaluates the *auth request*: `path` is restored from `X-Forwarded-Uri` (the default `TARGET=" "` enables this "subrequest mode"), but `host` is the auth address (`anubis:8923`) and `method` is always `GET`. Match the original host with `headers["X-Forwarded-Host"]` and the original method with `headers["X-Forwarded-Method"]` instead. A rule written with `host == "..."` never matches. To exempt a path for a specific stack:
 
 1. Find the stack's `TRAEFIK_HOST` from its `.env` (for example `forgejo.example.com`) and the path prefixes you want to exempt (for example `/api/webhooks` and `/.well-known/acme-challenge`).
-2. Edit `config/policy.yml` and add a rule under `bots:`, **above** the `import: (data)/meta/default-config.yaml` line (place it under the `Per-stack exemptions` block) so the exemption takes precedence over the bundled default:
+2. Edit `config/policy.yml` and add a rule under `bots:` in the "Per-host / per-service machine endpoint bypasses" block. That is below the abusive-network denies (so the exemption does not reopen your service to them) and above the AI, generic-browser and HTTP-library rules:
 
     ```yaml
     bots:
@@ -87,10 +87,9 @@ The Anubis instance is shared, so path exemptions are expressed as policy-file r
             - 'headers["X-Forwarded-Host"].matches("^forgejo\\.example\\.com(?::443)?$")'
             - path.startsWith("/api/webhooks")
         action: ALLOW
-      - import: (data)/meta/default-config.yaml
     ```
 
-    To exempt multiple path prefixes for the same host, add more `path.startsWith(...)` clauses under the `all:` block, or split the rule into two `action: ALLOW` rules. Only ALLOW and DENY rules may be keyed on host or path; a CHALLENGE rule must key on the client (see "Forgejo open collaboration paths" below).
+    To exempt multiple path prefixes for the same host, add more `path.startsWith(...)` clauses under the `all:` block, or split the rule into two `action: ALLOW` rules. Only ALLOW and DENY rules may be keyed on host or path; a CHALLENGE rule must key on the client (see "Forgejo access policy" below).
 
 3. Reload the policy by recreating the Anubis container. Anubis reads the policy file only at start, and editing a bind-mounted file does not change the service definition, so a plain `docker compose up -d` leaves the running container (and its old policy) in place:
 
@@ -115,45 +114,121 @@ Common exemption patterns:
 
 The Anubis policy expression language supports more conditions than `host ==` and `path.startsWith(...)`. See the [Anubis policy expressions documentation](https://anubis.techaro.lol/docs/admin/policy/expressions/) for the full reference, including `path_regex`, `user_agent_regex`, `remote_address`, and nested `any`/`all`/`not` blocks.
 
-## Forgejo open collaboration paths and AI assistants
+## Forgejo access policy
 
-The bundled `config/policy.yml.dist` opens Forgejo's collaboration surfaces — repo home, user profiles, issues, pull requests (conversation and commit list), releases, release feeds, wiki (including subpaths: threads, attachments, release downloads, wiki pages) — to **every client except known bad actors**, plus the static assets and avatars those pages need (`/assets/`, `/avatars/`, `/repo-avatars/`, `/user/avatar/`). "Known bad actors" is the DENY block evaluated *before* the open rule: the upstream pathological-bot and AI-crawler lists plus the local internet-wide-scanner, abusive-cloud-scraper, extra-AI-scraper, exploit-path, and CF-Worker denies. Anonymous browsers and unknown bots can read the open pages without solving a proof-of-work.
+The goal of the Forgejo rules in `config/policy.yml.dist` is to keep aggressive crawlers, particularly from abusive cloud networks, from exhausting the server. Keeping content away from LLM training is not a goal in itself.
 
-Not open, so still behind the generic challenge: `/explore`; the account and admin flows (`/user/login`, `/user/sign_up`, `/user/forgot_password`, `/admin`, `/org/create`, `/repo/create`, `/notifications`, `/login/...`); paths whose first segment starts with a dot (this keeps Anubis' own `/.within.website/` challenge page out of the open rule); the expensive source/history routes (`src`, `raw`, `blame`, `commits`, `commit`, `compare`, `archive`, `activity`, `graph`); pull request diffs and patches (`pulls/N/files`, `pulls/N.diff`, `pulls/N.patch`, `pulls/N/commits/<sha>`). Images embedded in a README or wiki are served from `raw/` and `media/`, so anonymous visitors who have not solved a challenge see them as broken until they do.
+| Client | Collaboration pages | Source, history, diffs, `/explore/code` | Archives | `/explore`, login, account pages | API |
+|---|---|---|---|---|---|
+| Alibaba and Huawei Cloud ranges, scanners, listed crawlers | 403 | 403 | 403 | 403 | 403 |
+| Good search crawlers, including Common Crawl | allow | allow | allow | allow | allow |
+| `ChatGPT-User`, `Perplexity-User`, `MistralAI-User` from published ranges, `GET`/`HEAD` | allow | allow | 403 | 403 | allow |
+| `Claude-User`, `GET`/`HEAD` | allow | 403 | 403 | 403 | allow |
+| Other AI crawlers and agents | 403 | 403 | 403 | 403 | allow |
+| Browsers | allow | challenge | challenge | challenge | allow |
+| `curl`, `python-requests`, `okhttp` and similar | allow | 403 | 403 | challenge | allow |
+| Unrecognised User-Agents, `Go-http-client`, Gatus | allow | 403 | 403 | allow | allow |
 
-Anubis rules are first-match-wins with terminal actions, so the rule order is load-bearing. The contract, top to bottom:
+Collaboration pages are the repository home, profiles, issues, pull requests (conversation and commit list), releases, release and tag feeds, wiki, plus the static assets and avatars they need. Git over HTTP (`info/refs`, `git-upload-pack`, `git-receive-pack`, LFS), release downloads and the package registry are not affected by the expensive-route rule.
 
-1. `forgejo-api` — machine API access. It also defines the `&forgejo-host` YAML anchor reused by every other Forgejo rule, so the hostname is changed in one place.
-2. `(data)/crawlers/_allow-good.yaml`, the Gatus and Go-client allows, and `(data)/common/keep-internet-working.yaml` — good crawlers, infrastructure clients and the public routes (`robots.txt`, `/.well-known/*`, favicon, sitemap). They stay above the deny block so clients the deny rules catch can still read `robots.txt` and the well-known routes.
-3. The known-bad DENY block, plus a local CHALLENGE for `Custom-AsyncHttpClient` (upstream only adds a weight for it, which the terminal ALLOW rules below would otherwise skip).
-4. User-directed AI assistants, above `ai-block-aggressive` because upstream `clients/ai.yaml` denies those user agents and its header comment recommends per-deployment positive entries:
-    - `ChatGPT-User`, `Perplexity-User` and `MistralAI-User` use the upstream entries that require both the user agent and the vendor's published source ranges, so they cannot be spoofed. They are allowed on every host and path behind this Anubis, as upstream intends. These files exist in Anubis v1.28.2; an older image that lacks them fails to start.
-    - `Claude-User` publishes no source ranges, so a local rule allows it on the Forgejo open paths only, for `GET`/`HEAD`. The token is spoofable, but it sits below the scanner, exploit-path and cloud-IP denies, and spoofing it only skips the AI user-agent denies on pages the open rule already serves to every browser.
-5. `(data)/meta/ai-block-aggressive.yaml` — AI training crawlers and indexers stay denied everywhere.
-6. `gotosocial-activitypub-and-api` — below the deny block on purpose, so scanners and AI crawlers stay denied there too.
-7. `forgejo-open-static` and `forgejo-open-collab` — the open ALLOW rules. The latter excludes the reserved paths above with separate negated expressions (`&forgejo-not-reserved`, `&forgejo-not-expensive-pr`) because the RE2 engine Anubis uses has no negative lookahead; the Claude-User rule reuses the same anchors.
-8. The generic UA-based CHALLENGE rules and the thresholds.
+Rules are first-match-wins, so the order is load-bearing:
 
-**Why there is no path-keyed challenge rule.** Anubis only accepts a solved challenge when the rule that matches the solve request (path = the original URL) is the rule that matched when the challenge page was issued (path = `/.within.website/`). A CHALLENGE rule keyed on host or path matches at the first point but not the second, so the browser solves the challenge and Anubis answers 403 at `/pass-challenge`. CHALLENGE rules must therefore key on the client itself (user agent, IP, headers); ALLOW and DENY rules may key on anything. Expensive Forgejo routes are consequently challenged by the generic browser and HTTP-library rules rather than by Forgejo-specific rules. To make them harder, raise the difficulty of the `generic-browser` rule, or uncomment the DENY-based emergency rule in the policy.
+1. Good crawlers, then `robots.txt` and the other well-known routes.
+2. **Abusive networks and crawlers** (Alibaba and Huawei Cloud source ranges, Lyrenth, scanners, a short list of crawler tokens). These precede every other ALLOW, including the API.
+3. `forgejo-api`: `/api/` and the OAuth endpoints that clients call without a browser. Anonymous access stays possible. No credential is required, and an `Authorization` header earns no trust: Traefik does not pass it to Anubis. This rule also defines the `&forgejo-host` YAML anchor.
+4. The remaining known-bad denies.
+5. User-directed AI assistants, then `ai-block-aggressive`.
+6. `gotosocial-activitypub-and-api`.
+7. `forgejo-open-static` and `forgejo-open-collab`.
+8. `forgejo-expensive-non-browsers`: anything still unmatched on a source, history, diff or archive route is denied unless its User-Agent looks like a browser.
+9. Gatus and `Go-http-client`, then the generic challenge rules and thresholds.
 
-**Host and method matching.** Forgejo and GoToSocial rules read `headers["X-Forwarded-Host"]` rather than `host` (see "Excluding paths from Anubis"), and Traefik overwrites client-supplied `X-Forwarded-*` headers unless the entrypoint trusts the sender. If Traefik sits behind another proxy or CDN that you trust, that proxy must overwrite them too. `X-Forwarded-Method` exists only on forwardAuth checks, so rules that read it guard with `"X-Forwarded-Method" in headers`.
+Replace **every** `git\\.domain\\.tld` in the live policy: the anchor in `forgejo-api` and the second copy in `forgejo-assistants-scope`.
 
-**Known limitations.**
+### AI assistants
 
-- Header-based upstream rules (Cloudflare Workers/kitesurf `Cf-*`, `Sec-Ch-Ua` for Lightpanda, and the local `cloudflare-workers` rule) only work if the header is added to `authRequestHeaders` in `traefik/config/dynamic/anubis.yml`; the shipped template forwards a fixed list that does not include them.
-- Assistant web fetchers that send a plain browser user agent (for example Claude's web fetch) pass on the open paths as any browser would; the primary agent path remains the Forgejo API and MCP, already allowed by `forgejo-api`. To add an assistant token later (GLM, MiniMax, and Kimi publish none at the time of writing; `ChatGLM-Spider` is a training scraper and is denied by `extra-ai-scrapers`), add it to the `forgejo-claude-user` rule's `userAgent.matches(...)`, or import an upstream entry if the vendor publishes source ranges.
+Access differs by whether a client can be **verified**, not by vendor preference. ChatGPT, Perplexity and Mistral publish the source ranges their user-directed fetchers use. Anubis allows them only when User-Agent and address both match, so a crawler cannot borrow the name. They get Forgejo collaboration and source browsing, read-only. The upstream range lists ship inside the Anubis image (present in v1.28.2), so an outdated image fails closed: the assistant is denied.
 
-Federation: the enabled `gotosocial-activitypub-and-api` rule exempts the GoToSocial host's ActivityPub and Mastodon-API endpoints from all challenges — server-to-server senders use arbitrary HTTP-library user agents (`curl`, `undici`, `okhttp`) that the generic rules would otherwise challenge. It covers the Mastodon API, `/oauth/token` and `/oauth/revoke` (browser OAuth pages such as `/oauth/authorize` stay behind the normal challenge), actors (`/users/{name}`) with their inbox, outbox, collections, `main-key` and statuses, the shared inbox, nodeinfo, custom emoji and the media fileserver. Forgejo needs no equivalent rule: its ActivityPub surface lives under `/api/` (covered by `forgejo-api`) and its WebFinger under `/.well-known/` (covered sitewide by `keep-internet-working`).
+Anthropic publishes no ranges for `Claude-User`, so anyone can send that name. It gets the collaboration pages only, which every client may read anyway. To add another vendor's token, append it to `forgejo-claude-user`; import an upstream entry instead if the vendor publishes ranges, and add its token to `forgejo-assistants-scope`.
+
+Local coding agents are not restricted by these rules when they work through Git or the API, including Forgejo MCP.
+
+### Expensive routes and automation
+
+Denied rather than challenged, because Anubis only accepts a solved challenge when the rule matching the solve request is the rule that matched when the page was issued. A rule keyed on host or path cannot satisfy that, so CHALLENGE rules must key on the client (User-Agent, IP, headers). ALLOW and DENY rules may key on anything.
+
+This blocks tools that download raw files or archives over the **web** routes with a non-browser User-Agent: install scripts using `curl` or `wget`, build tools fetching `/archive/...`, link previews of source files. Options:
+
+- use the API (`/api/v1/repos/{owner}/{repo}/raw/{path}` and `.../archive/{ref}`);
+- uncomment `forgejo-trusted-automation` and list the source addresses of your runners or build hosts.
+
+`go get` of a module is unaffected unless a package directory in its path is named like one of those routes (for example `search`).
+
+### Known limitations
+
+- Anything not on the abusive list can use the API, including to read source. The [rate limit](#rate-limiting-expensive-forgejo-routes) is the only load control there.
+- Collaboration pages are open to distributed crawlers with ordinary or unknown User-Agents.
+- A browser-like User-Agent gets a proof-of-work, which a determined crawler can solve.
+- Branch and file history feeds (`/rss/branch/...`, `/atom/branch/...`) stay reachable for feed readers.
+- Only Alibaba and Huawei Cloud are blocked by address. Tencent Cloud is available as a commented import.
+- Unrecognised User-Agents still reach `/explore` (except code search) and the login pages.
+- `abusive-cloud-vendor-agents` matches `Huawei` in the User-Agent, which includes Huawei phones. They can use the API but get 403 on web pages. Narrow the pattern if that matters to you.
+- Images embedded in a README or wiki are served from `raw/` and `media/`, so anonymous browsers see them as broken until they have solved a challenge, and `curl`-like clients cannot fetch them.
+- Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API and the well-known routes.
+- Assistant fetchers that send a plain browser User-Agent are treated as browsers.
+
+### GoToSocial
+
+`gotosocial-activitypub-and-api` exempts the GoToSocial host's ActivityPub and Mastodon-API endpoints from all challenges, because federation senders use arbitrary HTTP-library User-Agents. It covers the Mastodon API, `/oauth/token` and `/oauth/revoke` (browser OAuth pages such as `/oauth/authorize` stay behind the normal challenge), actors with their inbox, outbox, collections, `main-key` and statuses, the shared inbox, nodeinfo, custom emoji and the media fileserver. Forgejo needs no equivalent: its ActivityPub surface is under `/api/` and its WebFinger under `/.well-known/`.
+
+## Client addresses and proxies
+
+The cloud-network denies and assistant verification depend on Anubis seeing the real client address. It reads `X-Real-Ip`, which Traefik sets to the connecting address, overwriting whatever an untrusted client sends. `X-Forwarded-Host` and `X-Forwarded-Method` are protected the same way.
+
+If another proxy or CDN sits in front of Traefik and is listed in `forwardedHeaders.trustedIPs`:
+
+- it **must set** `X-Real-IP` to the client address, replacing any value the client sent. Traefik keeps a trusted sender's header as it is, so a proxy that passes it through lets anyone claim to be a verified assistant;
+- `X-Forwarded-For` alone is not enough: without `X-Real-IP`, Anubis sees the proxy's address and no address-based rule applies.
+
+A TCP pass-through in front of Traefik (such as the SNI split in [`traefik/NGINX.md`](../traefik/NGINX.md)) hides the client address entirely unless you set up PROXY protocol on both ends.
+
+Rules may only ALLOW based on the headers Traefik controls. The others in `authRequestHeaders` are client-supplied and are used only to deny or add suspicion.
+
+## Rate limiting expensive Forgejo routes
+
+Anubis decides who gets in, not how often. The opt-in `traefik_ratelimit` and `traefik_databases_ratelimit` variants of the [`forgejo`](../forgejo) stack add Traefik limits that also apply to clients Anubis exempts, such as the API, search crawlers and assistants. They are off by default.
+
+```dotenv
+# forgejo/.env
+COMPOSE_VARIANT=traefik_ratelimit
+```
+
+| Routes | Per client address | All clients together |
+|---|---|---|
+| Web source, history, diffs, archives, code search | 2 requests/s, burst 60 | 32 concurrent |
+| API file contents, git objects, commits, compare, archives, searches | 20 requests/s, burst 200 | 64 concurrent |
+
+Git over HTTP, other pages, release downloads and other API calls (including update checks) are not limited. Tune with the `FORGEJO_*` variables in [`forgejo/.env.dist`](../forgejo/.env.dist). The defaults are a starting point, not measured against your hardware: watch for `429` in the Traefik access log.
+
+Trade-offs:
+
+- The per-client limit does little against a crawler spread over many addresses. The concurrency cap does, but while it is full everyone gets `429` on those routes, including you.
+- Clients behind one NAT address, such as CI runners, share a bucket.
+- Behind a trusted proxy, set `FORGEJO_RATE_IP_DEPTH` or all clients share the proxy's bucket.
+- Counters live in each Traefik instance.
+- `git clone` over HTTP, which can also be expensive, is deliberately not limited.
+
+The limiter runs after `TRAEFIK_ACCESS_POLICY`, so requests that the allow list or Anubis reject do not use up the limits.
 
 ## Customization recommendations
 
 - **Tune challenge difficulty.** The `DIFFICULTY` environment variable (4 by default) controls the proof-of-work cost. Increase it to slow down scrapers further; decrease it when legitimate users complain about slow challenges. See the [Anubis configuration documentation](https://anubis.techaro.lol/docs/).
 - **Use the policy file for known-good bots.** The default `policy.yml.dist` already allows Kagi (search engine) and Gatus (status checker) by user-agent. To allow other known-good bots, uptime monitors, or RSS readers, add `user_agent_regex` matches with `action: ALLOW` near the top of the policy file. See the [Anubis policy documentation](https://anubis.techaro.lol/docs/admin/policy/).
-- **The bundled default already denies the common DDoS source clouds.** The Anubis project's `_deny-pathological.yaml` (imported by the default-config in this dist) ships flat `remote_addresses` lists for Alibaba Cloud (AS45102) and Huawei Cloud (AS136907), so the deny fires without a Thoth subscription. The dist inherits this deny for free. If your backend or a trusted partner is hosted on one of those networks, add an explicit `ALLOW` rule above the default-config import for the affected ranges. To ban additional networks, use the `iplist2rule` workflow documented in the dist's header comment.
+- **The bundled default already denies the common DDoS source clouds.** The Anubis project's Alibaba and Huawei Cloud files (imported by this dist) ship flat `remote_addresses` lists for Alibaba Cloud (AS45102) and Huawei Cloud (AS136907), so the deny fires without a Thoth subscription. The dist inherits this deny for free. If your backend or a trusted partner is hosted on one of those networks, add an explicit `ALLOW` rule for its addresses above those imports. To ban additional networks, add a `DENY` rule with `remote_addresses` next to them.
 - **Allowlist trusted subnets.** Office, VPN, or monitoring subnets can be exempt from the challenge entirely by adding a `default-access@file` `ipAllowList` rule in the Anubis policy, or by combining Anubis with the existing `default-access@file` middleware (which already runs first when `TRAEFIK_ACCESS_POLICY=default-access@file,anubis@file`).
 - **Pin the image tag for reproducibility.** The default `IMAGE_TAG=latest` rolls forward. Set a specific version in `.env` if you want reproducible builds.
 - **Watch the Anubis logs.** Anubis logs challenge decisions to stdout. Increase the log retention by raising `LOG_MAX_FILE` or `LOG_MAX_SIZE` in `.env` when investigating.
-- **Forward only the headers Anubis needs.** The included `anubis.yml.dist` forwards the same set of request headers as the Authelia forwardAuth middleware. Do not forward `Authorization`; Anubis does not consume it and leaking it can interfere with Traefik's normal auth handling.
+- **Forward only the headers Anubis needs.** The included `anubis.yml.dist` lists them and says which are trustworthy. Do not forward `Authorization`; Anubis does not consume it and leaking it can interfere with Traefik's normal auth handling.
 
 ## Verifying the setup
 
@@ -172,6 +247,16 @@ curl -I https://forgejo.example.com/api/webhooks
 # Anubis host's own origin rather than the protected host's origin.
 curl -I https://anubis.example.com/
 ```
+
+## Regression tests
+
+```shell
+./tests/run.sh
+```
+
+Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, anonymous API access, assistants, abusive networks, forwarded headers, GoToSocial paths, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`).
+
+It needs Docker with Compose, publishes no ports and removes its containers and networks afterwards. While running, it mounts the Docker socket into a read-only socket proxy and creates networks in the documentation ranges `203.0.113.0/24` and `198.51.100.0/24`. It is not part of CI.
 
 ## Using the `traefik_exposed` variant (cross-origin / separate-host)
 
