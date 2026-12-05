@@ -138,7 +138,7 @@ Rules are first-match-wins, so the order is load-bearing:
 3. `forgejo-api`: `/api/` and the OAuth endpoints that clients call without a browser. Anonymous access stays possible. No credential is required, and an `Authorization` header earns no trust: Traefik does not pass it to Anubis. This rule also defines the `&forgejo-host` YAML anchor.
 4. The remaining known-bad denies.
 5. User-directed AI assistants, then `ai-block-aggressive`.
-6. `gotosocial-activitypub-and-api`.
+6. `gotosocial-activitypub-and-api`, then the `cloudflare-workers` deny, which sits below it so that federating servers running on Workers still get through.
 7. `forgejo-open-static` and `forgejo-open-collab`.
 8. `forgejo-expensive-non-browsers`: anything still unmatched on a source, history, diff or archive route is denied unless its User-Agent looks like a browser.
 9. Gatus and `Go-http-client`, then the generic challenge rules and thresholds.
@@ -174,7 +174,7 @@ This blocks tools that download raw files or archives over the **web** routes wi
 - Unrecognised User-Agents still reach `/explore` (except code search) and the login pages.
 - `abusive-cloud-vendor-agents` matches `Huawei` in the User-Agent, which includes Huawei phones. They can use the API but get 403 on web pages. Narrow the pattern if that matters to you.
 - Images embedded in a README or wiki are served from `raw/` and `media/`, so anonymous browsers see them as broken until they have solved a challenge, and `curl`-like clients cannot fetch them.
-- Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API and the well-known routes.
+- Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API, the GoToSocial federation and API paths, and the well-known routes. If a Worker on a Cloudflare-proxied site forwards visitors to a protected host, they are denied too: remove the `cloudflare-workers` rule or allow that case above it.
 - Assistant fetchers that send a plain browser User-Agent are treated as browsers.
 
 ### GoToSocial

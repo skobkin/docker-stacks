@@ -268,6 +268,11 @@ def policy_tests(sha):
             expect("gts-machine", "allow", path, ua, host=GTS, method=method)
     expect("gts-web", "challenge", "/@someone", CURL, host=GTS)
     expect("gts-not-forgejo", "allow", "/a/b/src/c", UNKNOWN, host=GTS)
+    # Federation software can itself run on Cloudflare Workers.
+    worker = {"CF-Worker": "x.example"}
+    expect("gts-from-worker", "allow", "/inbox", "undici", host=GTS, method="POST", headers=worker)
+    expect("gts-web-from-worker", "deny", "/@someone", BROWSER, host=GTS, headers=worker)
+    expect("app-from-worker", "deny", "/", BROWSER, host=APP, headers=worker)
     expect("app-unknown", "allow", "/a/b/src/c", UNKNOWN, host=APP)
     expect("app-curl", "challenge", "/", CURL, host=APP)
     expect("app-browser", "challenge", "/", BROWSER, host=APP)

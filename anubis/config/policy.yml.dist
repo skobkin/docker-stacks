@@ -204,11 +204,6 @@ bots:
     path_regex: >-
       (?i)^/(?:\.env|\.git|wp-admin|wp-login\.php|xmlrpc\.php|vendor/phpunit|cgi-bin|boaform|HNAP1|setup\.cgi|solr|actuator|manager/html|phpmyadmin|pma|_profiler|server-status)(?:/|$)
 
-  - name: cloudflare-workers
-    headers_regex:
-      CF-Worker: .*
-    action: DENY
-
   # Upstream marks Custom-AsyncHttpClient as WEIGH +10 only. That used to end
   # in a low-difficulty challenge through the thresholds; keep that outcome
   # here, because the terminal Forgejo ALLOW rules below would otherwise skip
@@ -308,6 +303,15 @@ bots:
       all:
         - 'headers["X-Forwarded-Host"].matches("^gts\\.domain\\.tld(?::443)?$")'
         - 'path.matches("^/(?:api(?:/|$)|oauth/(?:token|revoke)$|users/[^/]+(?:/(?:inbox|outbox|followers|following|main-key|collections/featured|statuses)(?:/|$)|/?$)|inbox$|sharedInbox$|nodeinfo(?:/|$)|emoji/|fileserver/|\\.well-known/(?:webfinger|nodeinfo|host-meta)(?:/|$))")'
+
+  # Requests made by Cloudflare Workers. Cloudflare adds CF-Worker to every
+  # fetch() a Worker makes, whether or not your site is behind Cloudflare.
+  # Below the GoToSocial rule on purpose: federating servers can run on
+  # Workers. The Forgejo API was allowed further up.
+  - name: cloudflare-workers
+    headers_regex:
+      CF-Worker: .*
+    action: DENY
 
   ###########################################################################
   # Forgejo open collaboration paths.
