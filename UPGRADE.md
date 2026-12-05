@@ -13,7 +13,7 @@
 
 Copy the `anubis-static` router change from `traefik/config/dynamic/anubis.yml.dist` into the live `traefik/config/dynamic/anubis.yml` (set `priority: 10000`). Traefik's file provider watches the directory, so no restart is needed. Check the result with a browser-like request to a challenged path, for example `curl -sI -A 'Mozilla/5.0' https://forgejo.example.com/explore` followed by the `Location` URL: the second response must be Anubis' `401` challenge page, not another `307`.
 
-## 2026-11-12 - Anubis: host rules fixed; open Forgejo collaboration pages; exempt GoToSocial federation
+## 2026-12-02 - Anubis: host rules fixed; open Forgejo collaboration pages; exempt GoToSocial federation
 
 ### Affected stacks
 
