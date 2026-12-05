@@ -180,7 +180,7 @@ This blocks tools that download raw files or archives over the **web** routes wi
 - Branch and file history feeds (`/rss/branch/...`, `/atom/branch/...`) stay reachable for feed readers.
 - Only Alibaba and Huawei Cloud are blocked by address. Tencent Cloud is available as a commented import.
 - Unrecognised User-Agents still reach `/explore` (except code search) and the login pages.
-- `abusive-cloud-vendor-agents` matches `Huawei` in the User-Agent, which includes Huawei phones. They can use the API but get 403 on web pages. Narrow the pattern if that matters to you.
+- `abusive-cloud-vendor-agents` does not match a bare `Huawei`, so that Huawei phones are not blocked. A Huawei Cloud client outside the listed ranges is only caught by name if it says `HuaweiCloud`.
 - Anubis refuses to build a challenge for some unusual `Host` spellings, such as a trailing dot or an explicit port, and answers 400 `Redirect domain not allowed`. Nothing is let through; a browser using such an address has to switch to the normal one.
 - Images embedded in a README or wiki are served from `raw/` and `media/`, so anonymous browsers see them as broken until they have solved a challenge, and `curl`-like clients cannot fetch them.
 - Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API, the GoToSocial federation and API paths, and the well-known routes. If a Worker on a Cloudflare-proxied site forwards visitors to a protected host, they are denied too: remove the `cloudflare-workers` rule or allow that case above it.
