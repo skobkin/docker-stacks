@@ -1,26 +1,47 @@
-# Per-role variants selected by COMPOSE_VARIANT.
-#   nginx_* - the only service with a published port or a Traefik router.
-#   app_*   - web and celery services: no ports, no labels; join the shared
-#             `databases` network in the *_databases variants.
-# Local db/redis/backup services do not extend these: they stay on the stack's
-# default network only.
+# Variant fragments, picked by COMPOSE_VARIANT. docker-compose.yml has every
+# service extend `<role>_${COMPOSE_VARIANT}`, so each role needs one fragment per
+# variant, even where two variants change nothing for that role.
 #
-# Router middlewares: the access policy, then TRAEFIK_UPLOAD_MIDDLEWARE. That one
-# defaults to upload-250m@file when unset; set it empty to drop it. The two
-# expansions only place the comma: `:+,` adds it for a non-empty value, and the
-# `-` default supplies `,upload-250m@file` when the variable is unset.
+# COMPOSE_VARIANT is made of two independent choices:
+#   - how the site is reached: through the shared Traefik stack (`traefik*`), or
+#     on a localhost port for a reverse proxy you run yourself (`default`,
+#     `databases`);
+#   - whether the app joins the shared `databases` network (`*databases`), to
+#     use PostgreSQL and/or Redis from there instead of the bundled services.
+#
+# Roles:
+#   nginx_* - the stack's own nginx. It is not a TLS/edge proxy: it serves
+#             /static/ and /images/ from the data dirs (gunicorn doesn't serve
+#             files), rate-limits logins, caches anonymous pages and proxies the
+#             rest to `web`. It is the only service with a published port or a
+#             Traefik router. It never talks to the databases, so its
+#             `*databases` fragments only repeat the matching access setup.
+#   app_*   - web, celery_worker and celery_beat: no ports, no labels. They join
+#             the `databases` network in the `*databases` variants.
+# The local db, db_backup and redis_* services don't extend any of these: they
+# stay on the stack's default network, gated by the local-db / local-redis
+# profiles instead.
 
 services:
-  # --- nginx (front door) -----------------------------------------------------
+  # --- nginx ------------------------------------------------------------------
 
+  # default: publish nginx on BIND_ADDRESS:BIND_PORT (127.0.0.1:8430) for a
+  # reverse proxy of your own. No Traefik labels.
   nginx_default:
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-8430}:80/tcp"
 
+  # databases: same as nginx_default. Only the app services change in this variant.
   nginx_databases:
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-8430}:80/tcp"
 
+  # traefik (stack default): no published port. nginx joins the shared `traefik`
+  # network and gets the `bookwyrm` router for TRAEFIK_HOST.
+  # Router middlewares: TRAEFIK_ACCESS_POLICY, then TRAEFIK_UPLOAD_MIDDLEWARE.
+  # That one defaults to upload-250m@file when unset and is dropped when set
+  # empty. The two expansions only place the comma: `:+,` adds it for a
+  # non-empty value, and the `-` default supplies `,upload-250m@file` when unset.
   nginx_traefik:
     networks:
       - default
@@ -34,6 +55,7 @@ services:
       traefik.http.routers.bookwyrm.service: "bookwyrm"
       traefik.http.services.bookwyrm.loadbalancer.server.port: "80"
 
+  # traefik_databases: same as nginx_traefik. Only the app services change in this variant.
   nginx_traefik_databases:
     networks:
       - default
@@ -49,15 +71,20 @@ services:
 
   # --- web, celery_worker, celery_beat ------------------------------------------
 
+  # default: stack network only, where the bundled db and Redis services are.
   app_default: {}
 
+  # databases: also join the shared `databases` network, so POSTGRES_HOST and/or
+  # REDIS_*_HOST can point at shared servers there.
   app_databases:
     networks:
       - default
       - databases
 
+  # traefik: same as app_default. Traefik only talks to nginx.
   app_traefik: {}
 
+  # traefik_databases: same as app_databases.
   app_traefik_databases:
     networks:
       - default

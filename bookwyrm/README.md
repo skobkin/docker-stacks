@@ -38,7 +38,9 @@ The static files are not part of this repository. `web` writes them into `./data
 
 ## Networking
 
-The stack defaults to the Traefik variant ([_docs/traefik.md](../_docs/traefik.md)). Only `nginx` joins the `traefik` network and gets a router. Nothing publishes a port. With `COMPOSE_VARIANT=default` or `databases`, nginx is published on `127.0.0.1:8430` instead, for your own reverse proxy.
+The stack defaults to the Traefik variant ([_docs/traefik.md](../_docs/traefik.md)). Only `nginx` joins the `traefik` network and gets a router. Nothing publishes a port. With `COMPOSE_VARIANT=default` or `databases`, nginx is published on `127.0.0.1:8430` instead, for your own reverse proxy. The variants are described in `.env.dist` and [`compose.features.yml`](compose.features.yml).
+
+The stack's nginx is not an edge proxy: it does no TLS and needs Traefik or another proxy in front. It is there because the image has no web server for the files `collectstatic` produces and for uploaded media, and it carries upstream's login rate limit and anonymous page cache.
 
 Whatever proxy is in front must terminate TLS, keep the `Host` header and set `X-Forwarded-For`. nginx always tells BookWyrm the request was HTTPS, because BookWyrm builds `https://` URLs and secure cookies for any `DOMAIN` other than `localhost`. nginx takes the client address from `X-Forwarded-For` when the request comes from a private network address (Docker networks, a local proxy). The login rate limit and logs then see real clients.
 
@@ -56,18 +58,32 @@ Upstream bundles its own Anubis with rules that let federation through. With the
 
 Uploads go up to `DATA_UPLOAD_MAX_MEMORY_MiB` (100 MiB by default) in both Django and nginx. The router also applies `upload-250m@file` from the Traefik stack's `shared.yml`, so that file must be in place. To use another limit, name a different middleware in `TRAEFIK_UPLOAD_MIDDLEWARE` (for example `upload-10g@file` if you raise the upload limit past 250 MiB). Set it empty to drop the middleware and leave the limit to nginx and Django. Whichever you choose, keep Traefik's limit at least as large as `DATA_UPLOAD_MAX_MEMORY_MiB`.
 
-## Shared database services
+## Database setups
 
-The bundled backing services sit in two profiles, so PostgreSQL and Redis can each be moved to the shared `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)) on their own:
+BookWyrm needs one PostgreSQL database and two Redis instances (activity feeds and the Celery broker). Each can be bundled with the stack or taken from a shared server on the `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)). Two settings select the setup:
 
-| Profile | Services |
-|---|---|
-| `local-db` | `db`, `db_backup` |
-| `local-redis` | `redis_activity`, `redis_broker` |
+- `COMPOSE_PROFILES` starts the bundled services: `local-db` runs `db` and `db_backup`, and `local-redis` runs `redis_activity` and `redis_broker`.
+- `COMPOSE_VARIANT` must be a `*databases` variant (`traefik_databases`, or `databases` without Traefik) as soon as anything comes from the shared network, so that `web` and the Celery services join it.
 
-`.env.dist` enables both (`COMPOSE_PROFILES=local-db,local-redis`). Leave out the profile of each service you take from the shared network, and switch to a `*_databases` variant so the app services join it.
+| Setup | `COMPOSE_PROFILES` | `COMPOSE_VARIANT` |
+|---|---|---|
+| [Everything bundled](#everything-bundled) (default) | `local-db,local-redis` | any |
+| [Shared PostgreSQL, bundled Redis](#shared-postgresql-bundled-redis) | `local-redis` | `traefik_databases` or `databases` |
+| [Shared PostgreSQL and Redis](#shared-postgresql-and-redis) | empty | `traefik_databases` or `databases` |
 
-Shared PostgreSQL, bundled Redis:
+### Everything bundled
+
+What `.env.dist` ships, and the closest match to upstream's own Compose setup. Nothing to change: generate the `POSTGRES_PASSWORD` and `REDIS_*_PASSWORD` values as in [Setup](#setup).
+
+```dotenv
+COMPOSE_VARIANT=traefik
+COMPOSE_PROFILES=local-db,local-redis
+POSTGRES_HOST=db
+REDIS_ACTIVITY_HOST=redis_activity
+REDIS_BROKER_HOST=redis_broker
+```
+
+### Shared PostgreSQL, bundled Redis
 
 ```dotenv
 COMPOSE_VARIANT=traefik_databases
@@ -75,7 +91,11 @@ COMPOSE_PROFILES=local-redis
 POSTGRES_HOST=postgres
 ```
 
-Shared PostgreSQL and Redis (the repository's `redis` stack, which has no password):
+`POSTGRES_HOST` is the database container's name on the `databases` network, or the network gateway IP for PostgreSQL running on the host. Set `PGPORT` if it isn't 5432. Create the role and database there first, with the `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from `.env`. Without `local-db` there is no `db_backup` either, so back up the shared database yourself. The Redis settings stay as shipped.
+
+### Shared PostgreSQL and Redis
+
+PostgreSQL as above, plus the repository's `redis` stack, which has no password:
 
 ```dotenv
 COMPOSE_VARIANT=traefik_databases
@@ -89,8 +109,6 @@ REDIS_BROKER_DB_INDEX=3
 REDIS_BROKER_PASSWORD=
 ```
 
-`POSTGRES_HOST` is the database container's name on that network, or the network gateway IP for PostgreSQL running on the host. Create the role and database there first, with the `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from `.env`. Without the `local-db` profile there is no `db_backup` either, so back up the shared database yourself.
-
 > **Pick free Redis databases.** BookWyrm's two instances must not share a DB index with each other or with another stack: the broker queue and the feed keys would mix with other apps' data. The indexes above are only examples. See which ones already hold keys:
 >
 > ```shell
@@ -99,7 +117,9 @@ REDIS_BROKER_PASSWORD=
 >
 > Each `dbN:keys=…` line is a database in use. A database stays out of this list while it is empty, so also check the other stacks' `.env` files for the indexes they are configured with.
 
-### S3-compatible storage
+The remaining combination, bundled PostgreSQL with shared Redis (`COMPOSE_PROFILES=local-db`), works the same way.
+
+## S3-compatible storage
 
 With `USE_S3=true` and the `AWS_*` settings from upstream's `.env.example`, BookWyrm keeps uploaded media and static files in the bucket and links to them under `AWS_S3_CUSTOM_DOMAIN`. `./data/images` and `./data/static` then stay empty, and nginx's `/images/` and `/static/` locations go unused. Every `web` start still runs `collectstatic` and `compile_themes`, which now upload to the bucket. Exports stay in `./data/exports` unless `USE_S3_FOR_EXPORTS=true`, which needs a separate, private bucket (`EXPORTS_*` settings).
 
@@ -177,7 +197,7 @@ The `certbot/` directory isn't needed either, because Traefik issues its own cer
    - These must stay identical: `DOMAIN` and `SECRET_KEY`. So must `POSTGRES_USER`, `POSTGRES_DB` and `POSTGRES_PASSWORD` when you copy the data directory, because PostgreSQL keeps the role inside it.
    - The Redis passwords may stay or be regenerated: the bundled Redis takes them from the command line and does not store them with the data.
    - If the old setup already used a shared Redis or PostgreSQL, keep its host, port, DB indexes and passwords, and skip copying that data.
-   - Moving to the shared Redis instead of the bundled one: set the `REDIS_*` values as in [Shared database services](#shared-database-services). Use that server's password (none for the repository's `redis` stack) and free DB indexes. The old feeds stay behind; rebuild them after the first start (step 7).
+   - Moving to the shared Redis instead of the bundled one: set the `REDIS_*` values as in [Shared PostgreSQL and Redis](#shared-postgresql-and-redis). Use that server's password (none for the repository's `redis` stack) and free DB indexes. The old feeds stay behind; rebuild them after the first start (step 7).
    - Copy over the `EMAIL_*` settings, any S3 settings (`USE_S3`, `AWS_*`, `USE_S3_FOR_EXPORTS`, `EXPORTS_*`), and any tuning you changed (`ENABLE_*`, `PREVIEW_*`, `DATA_UPLOAD_MAX_MEMORY_MiB`, …). With S3 the bucket keeps serving the media, so nothing changes there.
    - The host names (`POSTGRES_HOST=db`, `REDIS_ACTIVITY_HOST=redis_activity`, `REDIS_BROKER_HOST=redis_broker`) match upstream's defaults. The bundled Redis services always listen on 6379.
    - These aren't used here: `EMAIL` (certbot), `NGINX_SETUP`, `PORT` and `FLOWER_*`.
