@@ -1,5 +1,8 @@
 services:
-  default: {}
+  default:
+    extends:
+      file: 'hwaccel.transcoding.yml'
+      service: '${HWACCEL_TRANSCODING:-cpu}'
 
   traefik:
     extends:
