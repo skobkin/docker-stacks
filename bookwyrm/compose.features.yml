@@ -1,36 +1,59 @@
+# Per-role variants selected by COMPOSE_VARIANT.
+#   nginx_* - the only service with a published port or a Traefik router.
+#   app_*   - web and celery services: no ports, no labels; join the shared
+#             `databases` network in the *_databases variants.
+# Local db/redis/backup services do not extend these: they stay on the stack's
+# default network only.
+
 services:
-  default: {}
+  # --- nginx (front door) -----------------------------------------------------
 
-  databases:
-    networks:
-      - bookwyrm
-      - databases
+  nginx_default:
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-8430}:80/tcp"
 
-  traefik:
+  nginx_databases:
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-8430}:80/tcp"
+
+  nginx_traefik:
     networks:
-      - bookwyrm
+      - default
       - traefik
     labels:
       traefik.enable: "true"
       traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
-      traefik.http.routers.bookwyrm-web.rule: "Host(`${TRAEFIK_HOST}`)"
-      traefik.http.routers.bookwyrm-web.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
-      traefik.http.routers.bookwyrm-web.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
-      traefik.http.routers.bookwyrm-web.priority: "0"
-      traefik.http.routers.bookwyrm-web.service: "bookwyrm-web"
-      traefik.http.services.bookwyrm-web.loadbalancer.server.port: "${TRAEFIK_SERVICE_PORT:-8000}"
+      traefik.http.routers.bookwyrm.rule: "Host(`${TRAEFIK_HOST}`)"
+      traefik.http.routers.bookwyrm.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.bookwyrm.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.routers.bookwyrm.service: "bookwyrm"
+      traefik.http.services.bookwyrm.loadbalancer.server.port: "80"
 
-  traefik_databases:
+  nginx_traefik_databases:
     networks:
-      - bookwyrm
+      - default
       - traefik
-      - databases
     labels:
       traefik.enable: "true"
       traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
-      traefik.http.routers.bookwyrm-web.rule: "Host(`${TRAEFIK_HOST}`)"
-      traefik.http.routers.bookwyrm-web.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
-      traefik.http.routers.bookwyrm-web.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
-      traefik.http.routers.bookwyrm-web.priority: "0"
-      traefik.http.routers.bookwyrm-web.service: "bookwyrm-web"
-      traefik.http.services.bookwyrm-web.loadbalancer.server.port: "${TRAEFIK_SERVICE_PORT:-8000}"
+      traefik.http.routers.bookwyrm.rule: "Host(`${TRAEFIK_HOST}`)"
+      traefik.http.routers.bookwyrm.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.bookwyrm.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.routers.bookwyrm.service: "bookwyrm"
+      traefik.http.services.bookwyrm.loadbalancer.server.port: "80"
+
+  # --- web, celery_worker, celery_beat ------------------------------------------
+
+  app_default: {}
+
+  app_databases:
+    networks:
+      - default
+      - databases
+
+  app_traefik: {}
+
+  app_traefik_databases:
+    networks:
+      - default
+      - databases

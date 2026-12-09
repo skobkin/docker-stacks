@@ -1,104 +1,102 @@
-# Bookwyrm
+# BookWyrm
 
-Self-hosted federated book social network — Goodreads-style reading logs, reviews,
-and discussion that speaks ActivityPub and can interoperate with other Bookwyrm
-and Mastodon instances.
+Federated social reading: shelves, reading goals, reviews and quotes, talking ActivityPub to other BookWyrm instances and to Mastodon-compatible servers.
 
-- Project site: <https://joinbookwyrm.com>
-- Source / docs: <https://github.com/bookwyrm-social/bookwyrm>
-- Image: <https://hub.docker.com/r/bookwyrm/bookwyrm>
+- Source: <https://codeberg.org/bookwyrm-social/bookwyrm> (moved from GitHub after v0.10.2)
+- Docs: <https://docs.joinbookwyrm.com/>
+- Image: `ghcr.io/bookwyrm-social/bookwyrm`
 
-This stack runs the official `bookwyrm/bookwyrm` image directly (no source build).
+Upstream deploys by cloning the repository and building the image with its own Compose file. This stack uses the prebuilt image instead, so no source checkout is needed. The files the image does not contain (nginx config, Compose wiring) live here.
 
-## Quick start
+## Services
 
-```sh
-cp .env.dist .env
-$EDITOR .env   # set SECRET_KEY, POSTGRES_PASSWORD, REDIS_*_PASSWORD, FLOWER_PASSWORD, DOMAIN, TRAEFIK_HOST, EMAIL_*
-docker compose up -d
-```
+| Service | Purpose |
+|---|---|
+| `nginx` | The only entry point. Serves `/static/` and `/images/` from the shared data dirs, rate-limits login paths, briefly caches anonymous pages and proxies everything else to `web`. |
+| `web` | gunicorn. Its image entrypoint runs `migrate`, `initdb`, `compile_themes` and `collectstatic` on every start, so the first start of a new version takes longer. |
+| `celery_worker`, `celery_beat` | Background and periodic tasks: federation delivery, imports, image processing, feeds. |
+| `db`, `redis_activity`, `redis_broker` | Local PostgreSQL 17 and two Redis instances (`local` profile). |
+| `db_backup` | Upstream backup image (`local` profile): daily `pg_dump` at 00:00 UTC into `./data/backups`, pruned at 05:00 to 14 daily, 4 weekly and then monthly dumps. Dumps use the custom format: restore them with `pg_restore`, not `psql`. |
 
-The `web` container's entrypoint runs `migrate`, `initdb`, `compile_themes`, and
-`collectstatic` automatically on first start. Register the first admin user from
-the web UI — Bookwyrm has no CLI for this.
+The static files are not part of this repository. `web` writes them into `./data/static` on start (`collectstatic`), and nginx reads the same directory read-only. Uploaded media lands in `./data/images`, which `web`, the Celery services and nginx all mount. Upstream's Flower (Celery monitor) is left out of this stack for now.
+
+## Setup
+
+1. Copy `.env.dist` to `.env`.
+2. Set `DOMAIN` and `TRAEFIK_HOST` to the public hostname. `DOMAIN` is baked into every federated object, so pick it once.
+3. Generate `SECRET_KEY`, `POSTGRES_PASSWORD`, `REDIS_ACTIVITY_PASSWORD` and `REDIS_BROKER_PASSWORD`, for example with `openssl rand -hex 32` each.
+4. Fill in the `EMAIL_*` settings. Sign-up confirmation and password resets need working SMTP.
+5. Start the stack and print the admin code:
+
+   ```shell
+   docker compose up -d
+   docker compose exec web python manage.py admin_code
+   ```
+
+6. Open the site, which redirects to `/setup`, and register the first admin with that code.
 
 ## Networking
 
-The stack defaults to `COMPOSE_VARIANT=traefik` so a fresh deploy lands on the
-shared Traefik path:
+The stack defaults to the Traefik variant ([_docs/traefik.md](../_docs/traefik.md)). Only `nginx` joins the `traefik` network and gets a router. Nothing publishes a port. With `COMPOSE_VARIANT=default` or `databases`, nginx is published on `127.0.0.1:8430` instead, for your own reverse proxy.
 
-- A central reverse proxy terminates TLS and forwards to this stack on the
-  shared `traefik` Docker network.
-- Traefik applies the `default-access@file` middleware (Anubis ForwardAuth) so
-  the central Anubis instance gates anonymous traffic.
-- A small nginx sidecar (`bookwyrm-static`) serves `/static/` and `/images/`
-  directly. Path-based routing in `compose.static-features.yml` uses priority
-  `1` for static files and priority `0` for the web catch-all, so static
-  requests go to nginx and everything else to gunicorn.
-- `flower` (Celery monitor) is **not** published to Traefik. It is bound to
-  `127.0.0.1:${FLOWER_BIND_PORT:-8440}` and must be reached over an SSH tunnel:
-  `ssh -L 8440:127.0.0.1:8440 <host>`, then open <http://localhost:8440/flower>.
+Whatever proxy is in front must terminate TLS, keep the `Host` header and set `X-Forwarded-For`. nginx always tells BookWyrm the request was HTTPS, because BookWyrm builds `https://` URLs and secure cookies for any `DOMAIN` other than `localhost`. nginx takes the client address from `X-Forwarded-For` when the request comes from a private network address (Docker networks, a local proxy). The login rate limit and logs then see real clients.
 
-The `web` port `8430` is also bound to `127.0.0.1` for direct testing and for
-running `docker compose run --rm web manage.py ...`.
+gunicorn listens on `[::]:8000` in the upstream image. That works on Docker's usual IPv4-only networks (the socket is dual-stack), but fails on hosts that boot with IPv6 disabled in the kernel.
 
-For ActivityPub streaming responses, add the `long-lived@file` transport to the
-`bookwyrm-web` service on the central Traefik side (see
-`traefik/config/dynamic/shared.yml.dist`):
+### Public access and federation
 
-```yaml
-traefik.http.services.bookwyrm-web.loadbalancer.serverstransport: long-lived@file
+Other servers must reach the instance for federation to work, so a private `default-access@file` allow list breaks it. For a public instance, use a public access policy and, optionally, the shared Anubis bot firewall:
+
+```dotenv
+TRAEFIK_ACCESS_POLICY=public-access@file,anubis@file
 ```
 
-## `databases` variant
+Upstream bundles its own Anubis with rules that let federation through. With the shared Anubis, enable the equivalent BookWyrm rules: uncomment the `bookwyrm-*` example in your live `anubis/config/policy.yml` (copied from [`policy.yml.dist`](../anubis/config/policy.yml.dist)) and set your hostname. Without them, remote servers get challenged and federation silently stops.
 
-If you already run a central Postgres + two Redis instances on the shared
-`databases` Docker network ([_docs/databases_network.md](../_docs/databases_network.md)),
-set `COMPOSE_VARIANT=databases` (or `COMPOSE_VARIANT=traefik_databases` to keep
-Traefik routing) and point the database vars at the central hosts:
+Uploads go up to `DATA_UPLOAD_MAX_MEMORY_MiB` (100 MiB by default) in both Django and nginx. Traefik does not limit request bodies unless you add an `upload-*@file` middleware. If you add one, keep its limit at least as large.
+
+## Shared database services
+
+To use PostgreSQL and Redis from the shared `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)) instead of the bundled ones:
 
 ```dotenv
 COMPOSE_VARIANT=traefik_databases
+COMPOSE_PROFILES=
 POSTGRES_HOST=postgres
-REDIS_BROKER_HOST=redis-broker
-REDIS_ACTIVITY_HOST=redis-activity
+REDIS_ACTIVITY_HOST=redis
+REDIS_ACTIVITY_DB_INDEX=0
+REDIS_BROKER_HOST=redis
+REDIS_BROKER_DB_INDEX=1
 ```
 
-The `db`, `redis_broker`, and `redis_activity` services are gated by
-`profiles: [local]`, so they are skipped in the `databases` /
-`traefik_databases` variants and the stack connects to the central services
-instead.
+`POSTGRES_HOST` is the database container's name on that network, or the network gateway IP for PostgreSQL running on the host. With an empty `COMPOSE_PROFILES`, the local `db`, Redis and `db_backup` services are not started, so back up the shared database yourself. One Redis server can host both logical instances on different DB indexes. Set the `REDIS_*_PASSWORD` values to whatever that server expects, or leave them empty if it has no password.
 
-## Static and media
+## Upgrading
 
-User-uploaded covers and avatars land in `./media/` (bind-mounted to
-`/app/images/` inside the containers). The `static` service caches fingerprinted
-assets from `./static/` (bind-mounted to `/app/static/`) with a long
-`Cache-Control` header.
+Upstream publishes only exact `vX.Y.Z` image tags, and `latest` lags behind when a version is tagged without a GitHub release. Pin `IMAGE_TAG` and `DB_BACKUP_IMAGE_TAG` and upgrade deliberately:
 
-The image allow-list in `static/nginx-static.conf` matches the upstream nginx
-config: `bmp|ico|jpg|jpeg|png|svg|tif|tiff|webp`.
+1. Read the release notes for every version you skip.
+2. Take a database backup.
+3. Set the new tags in `.env`, then `docker compose pull && docker compose up -d`.
 
-## SMTP
+`web` applies migrations on start, and the Celery services wait until it is healthy. Some releases ask for extra management commands, which run as `docker compose exec web python manage.py <command>`.
 
-All `EMAIL_*` variables in `.env` are required for the user-registration and
-password-reset flows. Uncomment the relevant lines in `.env.dist` and set them
-before the first user signs up.
+## Moving from an upstream source checkout
 
-## Updating
+An instance deployed with upstream's own Compose file keeps its data in named volumes such as `<project>_pgdata` and `<project>_media_volume`. The container paths are the same here, so the data moves over as-is:
 
-```sh
-docker compose pull web celery_worker celery_beat flower
-docker compose up -d
-```
+| Upstream volume | Here |
+|---|---|
+| `pgdata` | `./data/postgres` |
+| `media_volume` | `./data/images` |
+| `exports_volume` | `./data/exports` |
+| `redis_activity_data` | `./data/redis_activity` |
+| `redis_broker_data` | `./data/redis_broker` |
+| `backups` | `./data/backups` |
+| `static_volume` | not needed: regenerated on start |
 
-The `web` entrypoint re-runs migrations and `collectstatic` idempotently on
-restart. Pin `IMAGE_TAG` in `.env` for production — `latest` is fine for a
-home server but is not reproducible.
-
-## Backups
-
-`./pgdata/`, `./backups/`, `./media/`, `./exports/`, and the two `./redis_*/`
-directories are bind-mounts under the stack directory. Back them up with your
-host's normal backup tooling. The Postgres container writes `pg_dump` archives
-to `./backups/` if you run them with the `BACKUPS_PATH` bind mount.
+1. Back up the database with `pg_dump`, and keep a copy of the media.
+2. Stop the old stack.
+3. Copy each volume's contents into the matching directory. Keep ownership as it is: use `cp -a` as root.
+4. Carry over the old `.env` values. Most names match. `DOMAIN`, `SECRET_KEY` and all passwords must stay the same.
+5. Start this stack with the target `IMAGE_TAG`. Prebuilt images exist from v0.8.6 on, and BookWyrm's migrations bring an older v0.8.x database up to the target version in one run. Rehearse on a copy of the data first, then check the release notes of the skipped versions for manual steps. For example, v0.9.4 adds `repair_series` for series data.

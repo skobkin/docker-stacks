@@ -70,6 +70,28 @@ bots:
   #       - 'host.matches("^gts\\.domain\\.tld(?::443)?$")'
   #       - 'path.matches("^/(api(?:/|$)|users/[^/]+/(?:inbox|outbox|followers|following|collections/featured)(?:/|$)|inbox$|sharedInbox$|nodeinfo(?:/|$)|\\.well-known/(?:webfinger|nodeinfo|host-meta)(?:/|$))")'
 
+  # Optional: BookWyrm on books.domain.tld (mirrors the policy BookWyrm ships
+  # with its own bundled Anubis). Federation breaks if ActivityPub requests are
+  # challenged: inbox delivery, discovery, and JSON fetches of users, books and
+  # statuses, which share URLs with the HTML pages.
+  #
+  # - name: bookwyrm-activitypub
+  #   action: ALLOW
+  #   expression:
+  #     all:
+  #       - 'host.matches("^books\\.domain\\.tld(?::443)?$")'
+  #       - 'path.matches("^/(inbox/?$|user/[^/]+/(?:inbox|outbox)/?$|nodeinfo/|\\.well-known/(?:webfinger|nodeinfo|host-meta)/?$)") || ("Accept" in headers && (headers["Accept"].contains("application/activity+json") || headers["Accept"].contains("application/ld+json")))'
+  #
+  # RSS feeds and the web app manifest are fetched by non-browser clients. POST
+  # is allowed as upstream does it: form posts otherwise fail for some
+  # browsers, Safari in particular.
+  # - name: bookwyrm-feeds-and-forms
+  #   action: ALLOW
+  #   expression:
+  #     all:
+  #       - 'host.matches("^books\\.domain\\.tld(?::443)?$")'
+  #       - 'method == "POST" || path == "/manifest.json" || path.matches("^/user/.+/rss(?:-(?:reviews|quotes|comments))?/?$")'
+
   # Optional example: allow only a JSON API on a specific host.
   # This is safer than allowing all paths for a user-agent.
   #

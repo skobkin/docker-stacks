@@ -1,0 +1,123 @@
+# BookWyrm front-door nginx, rendered by the nginx image's envsubst step into
+# /etc/nginx/conf.d/default.conf. Only ${MAX_UPLOAD_MiB} is substituted.
+#
+# Adapted from upstream nginx/server_config and nginx/locations at v0.10.2,
+# minus the bundled Anubis, Flower and certbot parts: TLS, access policy and
+# bot protection are Traefik's job in this repository.
+
+client_max_body_size ${MAX_UPLOAD_MiB}m;
+
+# Recover the real client address from the proxy in front (Traefik or another
+# reverse proxy on a private network), so login rate limiting and logs see
+# clients rather than the proxy.
+set_real_ip_from 10.0.0.0/8;
+set_real_ip_from 172.16.0.0/12;
+set_real_ip_from 192.168.0.0/16;
+set_real_ip_from fc00::/7;
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+
+limit_req_zone $binary_remote_addr zone=loginlimit:10m rate=1r/s;
+
+log_format cache_log '$upstream_cache_status - '
+    '$remote_addr [$time_local] '
+    '"$request" $status $body_bytes_sent '
+    '"$http_referer" "$http_user_agent" '
+    '$upstream_response_time $request_time';
+
+# Short-lived cache for anonymous responses, as upstream ships it. The Accept
+# header is part of the key: ActivityPub JSON and HTML share URIs.
+proxy_cache_path /var/cache/nginx/bookwyrm_cache
+    keys_zone=bookwyrm_cache:20m
+    loader_threshold=400
+    loader_files=400
+    max_size=400m;
+proxy_cache_key $scheme$proxy_host$uri$is_args$args$http_accept;
+proxy_cache_lock on;
+proxy_cache_lock_age 10s;
+proxy_cache_lock_timeout 10s;
+
+open_file_cache max=20000 inactive=20s;
+open_file_cache_min_uses 2;
+open_file_cache_errors on;
+
+upstream web {
+    server web:8000;
+    keepalive 4;
+}
+
+server {
+    listen 80 default_server;
+    server_name _;
+
+    access_log /var/log/nginx/access.log cache_log;
+
+    sendfile on;
+    tcp_nopush on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+
+    gzip on;
+
+    proxy_read_timeout 1800s;
+    chunked_transfer_encoding on;
+
+    # Store responses to anonymous users for up to 1 minute. Logged-in sessions
+    # never read or populate the cache.
+    proxy_cache bookwyrm_cache;
+    proxy_cache_valid 403 0s;
+    proxy_cache_valid any 1m;
+    add_header X-Cache-Status $upstream_cache_status;
+    proxy_ignore_headers Cache-Control Set-Cookie Expires;
+    proxy_cache_methods GET HEAD;
+    proxy_no_cache $cookie_sessionid;
+    proxy_cache_bypass $cookie_sessionid;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # BookWyrm builds https:// URLs for any DOMAIN other than localhost and
+    # trusts this header for request.is_secure(). TLS ends in front of nginx.
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_redirect off;
+    absolute_redirect off;
+
+    location ~ ^/(?:login|password-reset|resend-link|2fa-check)(?:/|$) {
+        limit_req zone=loginlimit burst=1 nodelay;
+        limit_req_status 429;
+        proxy_pass http://web;
+    }
+
+    # Do not log periodic polling requests from logged-in users.
+    location /api/updates/ {
+        access_log off;
+        proxy_pass http://web;
+    }
+
+    location / {
+        proxy_pass http://web;
+    }
+
+    # Collected static assets, written by `web` on start (collectstatic).
+    location /static/ {
+        root /app;
+        try_files $uri =404;
+        add_header X-Cache-Status STATIC;
+        access_log off;
+    }
+
+    # Uploaded media: serve image files only.
+    location /images/ {
+        location ~ \.(bmp|ico|jpg|jpeg|png|svg|tif|tiff|webp)$ {
+            root /app;
+            try_files $uri =404;
+            add_header X-Cache-Status STATIC;
+            access_log off;
+        }
+        return 403;
+    }
+}
