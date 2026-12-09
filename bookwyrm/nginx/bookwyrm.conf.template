@@ -41,8 +41,14 @@ open_file_cache max=20000 inactive=20s;
 open_file_cache_min_uses 2;
 open_file_cache_errors on;
 
+# Docker's embedded DNS. With `resolve`, nginx keeps looking up `web` while it
+# runs. Otherwise it would keep the address found at start-up and return 502
+# once `web` is recreated with a new one, for example after an update.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
 upstream web {
-    server web:8000;
+    zone upstream_web 64k;
+    server web:8000 resolve;
     keepalive 4;
 }
 
@@ -110,9 +116,10 @@ server {
         access_log off;
     }
 
-    # Uploaded media: serve image files only.
+    # Uploaded media: serve image files only. Unlike upstream, match any case
+    # and allow gif: avatars keep the uploaded file's extension (`.JPG`, `.gif`).
     location /images/ {
-        location ~ \.(bmp|ico|jpg|jpeg|png|svg|tif|tiff|webp)$ {
+        location ~* \.(bmp|gif|ico|jpg|jpeg|png|svg|tif|tiff|webp)$ {
             root /app;
             try_files $uri =404;
             add_header X-Cache-Status STATIC;
