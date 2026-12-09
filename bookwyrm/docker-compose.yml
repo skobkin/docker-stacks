@@ -13,8 +13,10 @@
 #                    compile_themes and collectstatic on every start
 #   celery_worker  - background tasks (federation, imports, images...)
 #   celery_beat    - periodic task scheduler
-#   db, redis_activity, redis_broker, db_backup - local backing services,
-#                    started only with the `local` profile (on by default)
+#   db, db_backup  - local PostgreSQL and its daily dumps (`local-db` profile)
+#   redis_activity, redis_broker - local Redis (`local-redis` profile)
+#                    Both profiles are on by default; drop one to use the shared
+#                    service on the `databases` network instead.
 
 services:
   nginx:
@@ -151,7 +153,7 @@ services:
     image: "${DB_IMAGE_REPOSITORY:-postgres}:${DB_IMAGE_TAG:-17}"
     container_name: bookwyrm-db
     profiles:
-      - local
+      - local-db
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-bookwyrm}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
@@ -178,7 +180,7 @@ services:
     image: "${DB_BACKUP_IMAGE_REPOSITORY:-ghcr.io/bookwyrm-social/postgres-backup}:${DB_BACKUP_IMAGE_TAG:-v0.10.2}"
     container_name: bookwyrm-db-backup
     profiles:
-      - local
+      - local-db
     environment:
       PGHOST: "db"
       PGPORT: "5432"
@@ -202,7 +204,7 @@ services:
     image: "${REDIS_IMAGE_REPOSITORY:-redis}:${REDIS_IMAGE_TAG:-7.2-alpine}"
     container_name: bookwyrm-redis-activity
     profiles:
-      - local
+      - local-redis
     environment:
       REDISCLI_AUTH: "${REDIS_ACTIVITY_PASSWORD}"
     command: ["redis-server", "--requirepass", "${REDIS_ACTIVITY_PASSWORD}", "--appendonly", "yes"]
@@ -226,7 +228,7 @@ services:
     image: "${REDIS_IMAGE_REPOSITORY:-redis}:${REDIS_IMAGE_TAG:-7.2-alpine}"
     container_name: bookwyrm-redis-broker
     profiles:
-      - local
+      - local-redis
     environment:
       REDISCLI_AUTH: "${REDIS_BROKER_PASSWORD}"
     command: ["redis-server", "--requirepass", "${REDIS_BROKER_PASSWORD}", "--appendonly", "yes"]

@@ -15,8 +15,9 @@ Upstream deploys by cloning the repository and building the image with its own C
 | `nginx` | The only entry point. Serves `/static/` and `/images/` from the shared data dirs, rate-limits login paths, briefly caches anonymous pages and proxies everything else to `web`. |
 | `web` | gunicorn. Its image entrypoint runs `migrate`, `initdb`, `compile_themes` and `collectstatic` on every start, so the first start of a new version takes longer. |
 | `celery_worker`, `celery_beat` | Background and periodic tasks: federation delivery, imports, image processing, feeds. |
-| `db`, `redis_activity`, `redis_broker` | Local PostgreSQL 17 and two Redis instances (`local` profile). |
-| `db_backup` | Upstream backup image (`local` profile): daily `pg_dump` at 00:00 UTC into `./data/backups`, pruned at 05:00 to 14 daily, 4 weekly and then monthly dumps. Dumps use the custom format: restore them with `pg_restore`, not `psql`. |
+| `db` | Local PostgreSQL 17 (`local-db` profile). |
+| `db_backup` | Upstream backup image (`local-db` profile): daily `pg_dump` at 00:00 UTC into `./data/backups`, pruned at 05:00 to 14 daily, 4 weekly and then monthly dumps. Dumps use the custom format: restore them with `pg_restore`, not `psql`. |
+| `redis_activity`, `redis_broker` | Two local Redis instances (`local-redis` profile): activity feeds and the Celery broker. |
 
 The static files are not part of this repository. `web` writes them into `./data/static` on start (`collectstatic`), and nginx reads the same directory read-only. Uploaded media lands in `./data/images`, which `web`, the Celery services and nginx all mount. Upstream's Flower (Celery monitor) is left out of this stack for now.
 
@@ -53,23 +54,54 @@ TRAEFIK_ACCESS_POLICY=public-access@file,anubis@file
 
 Upstream bundles its own Anubis with rules that let federation through. With the shared Anubis, enable the equivalent BookWyrm rules: uncomment the `bookwyrm-*` example in your live `anubis/config/policy.yml` (copied from [`policy.yml.dist`](../anubis/config/policy.yml.dist)) and set your hostname. Without them, remote servers get challenged and federation silently stops.
 
-Uploads go up to `DATA_UPLOAD_MAX_MEMORY_MiB` (100 MiB by default) in both Django and nginx. Traefik does not limit request bodies unless you add an `upload-*@file` middleware. If you add one, keep its limit at least as large.
+Uploads go up to `DATA_UPLOAD_MAX_MEMORY_MiB` (100 MiB by default) in both Django and nginx. The router also applies `upload-250m@file` from the Traefik stack's `shared.yml`, so that file must be in place. To use another limit, name a different middleware in `TRAEFIK_UPLOAD_MIDDLEWARE` (for example `upload-10g@file` if you raise the upload limit past 250 MiB). Set it empty to drop the middleware and leave the limit to nginx and Django. Whichever you choose, keep Traefik's limit at least as large as `DATA_UPLOAD_MAX_MEMORY_MiB`.
 
 ## Shared database services
 
-To use PostgreSQL and Redis from the shared `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)) instead of the bundled ones:
+The bundled backing services sit in two profiles, so PostgreSQL and Redis can each be moved to the shared `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)) on their own:
+
+| Profile | Services |
+|---|---|
+| `local-db` | `db`, `db_backup` |
+| `local-redis` | `redis_activity`, `redis_broker` |
+
+`.env.dist` enables both (`COMPOSE_PROFILES=local-db,local-redis`). Leave out the profile of each service you take from the shared network, and switch to a `*_databases` variant so the app services join it.
+
+Shared PostgreSQL, bundled Redis:
+
+```dotenv
+COMPOSE_VARIANT=traefik_databases
+COMPOSE_PROFILES=local-redis
+POSTGRES_HOST=postgres
+```
+
+Shared PostgreSQL and Redis (the repository's `redis` stack, which has no password):
 
 ```dotenv
 COMPOSE_VARIANT=traefik_databases
 COMPOSE_PROFILES=
 POSTGRES_HOST=postgres
 REDIS_ACTIVITY_HOST=redis
-REDIS_ACTIVITY_DB_INDEX=0
+REDIS_ACTIVITY_DB_INDEX=2
+REDIS_ACTIVITY_PASSWORD=
 REDIS_BROKER_HOST=redis
-REDIS_BROKER_DB_INDEX=1
+REDIS_BROKER_DB_INDEX=3
+REDIS_BROKER_PASSWORD=
 ```
 
-`POSTGRES_HOST` is the database container's name on that network, or the network gateway IP for PostgreSQL running on the host. With an empty `COMPOSE_PROFILES`, the local `db`, Redis and `db_backup` services are not started, so back up the shared database yourself. One Redis server can host both logical instances on different DB indexes. Set the `REDIS_*_PASSWORD` values to whatever that server expects, or leave them empty if it has no password.
+`POSTGRES_HOST` is the database container's name on that network, or the network gateway IP for PostgreSQL running on the host. Create the role and database there first, with the `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from `.env`. Without the `local-db` profile there is no `db_backup` either, so back up the shared database yourself.
+
+> **Pick free Redis databases.** BookWyrm's two instances must not share a DB index with each other or with another stack: the broker queue and the feed keys would mix with other apps' data. The indexes above are only examples. See which ones already hold keys:
+>
+> ```shell
+> docker exec redis redis-cli INFO keyspace
+> ```
+>
+> Each `dbN:keys=…` line is a database in use. A database stays out of this list while it is empty, so also check the other stacks' `.env` files for the indexes they are configured with.
+
+### S3-compatible storage
+
+With `USE_S3=true` and the `AWS_*` settings from upstream's `.env.example`, BookWyrm keeps uploaded media and static files in the bucket and links to them under `AWS_S3_CUSTOM_DOMAIN`. `./data/images` and `./data/static` then stay empty, and nginx's `/images/` and `/static/` locations go unused. Every `web` start still runs `collectstatic` and `compile_themes`, which now upload to the bucket. Exports stay in `./data/exports` unless `USE_S3_FOR_EXPORTS=true`, which needs a separate, private bucket (`EXPORTS_*` settings).
 
 ## Updating to a new release
 
@@ -115,11 +147,11 @@ This guide is for an instance installed as in upstream's [production guide](http
 
 | Upstream volume | This stack | |
 |---|---|---|
-| `bookwyrm_pgdata` | `./data/postgres` | required |
-| `bookwyrm_media_volume` | `./data/images` | required: covers, avatars, uploads |
-| `bookwyrm_exports_volume` | `./data/exports` | user exports |
-| `bookwyrm_redis_activity_data` | `./data/redis_activity` | feeds; can be rebuilt with `populate_streams` |
-| `bookwyrm_redis_broker_data` | `./data/redis_broker` | queued Celery tasks |
+| `bookwyrm_pgdata` | `./data/postgres` | required. Skip with shared PostgreSQL: restore the dump instead (step 5) |
+| `bookwyrm_media_volume` | `./data/images` | required: covers, avatars, uploads. Skip with `USE_S3=true`: the media is in the bucket |
+| `bookwyrm_exports_volume` | `./data/exports` | user exports. Skip with `USE_S3_FOR_EXPORTS=true` |
+| `bookwyrm_redis_activity_data` | `./data/redis_activity` | feeds; can be rebuilt with `populate_streams`. Skip with shared Redis |
+| `bookwyrm_redis_broker_data` | `./data/redis_broker` | queued Celery tasks. Skip with shared Redis |
 | `bookwyrm_backups` (v0.9.0+) | `./data/backups` | optional |
 | `bookwyrm_static_volume` | — | not needed: regenerated on start |
 
@@ -130,23 +162,27 @@ The `certbot/` directory isn't needed either, because Traefik issues its own cer
    ```shell
    git describe --tags
    docker volume ls --filter name=bookwyrm_
+   docker compose exec db postgres --version
    ```
 
-   Prebuilt images exist from v0.8.6 on. An older v0.8.x database is brought up to the target version by the migrations on first start. Still, read the release notes of the skipped versions (see [Updating to a new release](#updating-to-a-new-release)).
+   The data directory only copies over to the same PostgreSQL major version. Upstream has used 17 since at least v0.8.5, which matches `DB_IMAGE_TAG`. If your setup runs another major, set `DB_IMAGE_TAG` to it, or use a shared PostgreSQL and restore the dump. Prebuilt BookWyrm images exist from v0.8.6 on. An older v0.8.x database is brought up to the target version by the migrations on first start. Still, read the release notes of the skipped versions (see [Updating to a new release](#updating-to-a-new-release)).
 2. **Take a database dump** while the old stack is still running. Use your own `POSTGRES_USER` and `POSTGRES_DB` if you changed them:
 
    ```shell
    docker compose exec -T db pg_dump -U bookwyrm -Fc bookwyrm > bookwyrm-before-migration.dump
    ```
 
-3. **Stop the old stack** in the old checkout with `docker compose down`. Do not add `-v`: the volumes are only copied, so the old setup stays intact for a rollback.
+3. **Stop the old stack** in the old checkout with `docker compose down`. Do not add `-v`: the volumes are only copied, so the old setup stays intact for a rollback. If the new stack will use the shared Redis, the old broker's queue does not move with it: run `docker compose stop nginx` first and give the Celery worker a few minutes to work through the queued tasks.
 4. **Prepare this stack**: copy `.env.dist` to `.env` and carry over the old `.env` values:
-   - These must stay identical: `DOMAIN`, `SECRET_KEY`, `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `REDIS_ACTIVITY_PASSWORD` and `REDIS_BROKER_PASSWORD`.
-   - Copy over the `EMAIL_*` settings, any S3 (`USE_S3`, `AWS_*`) settings, and any tuning you changed (`ENABLE_*`, `PREVIEW_*`, `DATA_UPLOAD_MAX_MEMORY_MiB`, …).
+   - These must stay identical: `DOMAIN` and `SECRET_KEY`. So must `POSTGRES_USER`, `POSTGRES_DB` and `POSTGRES_PASSWORD` when you copy the data directory, because PostgreSQL keeps the role inside it.
+   - The Redis passwords may stay or be regenerated: the bundled Redis takes them from the command line and does not store them with the data.
+   - If the old setup already used a shared Redis or PostgreSQL, keep its host, port, DB indexes and passwords, and skip copying that data.
+   - Moving to the shared Redis instead of the bundled one: set the `REDIS_*` values as in [Shared database services](#shared-database-services). Use that server's password (none for the repository's `redis` stack) and free DB indexes. The old feeds stay behind; rebuild them after the first start (step 7).
+   - Copy over the `EMAIL_*` settings, any S3 settings (`USE_S3`, `AWS_*`, `USE_S3_FOR_EXPORTS`, `EXPORTS_*`), and any tuning you changed (`ENABLE_*`, `PREVIEW_*`, `DATA_UPLOAD_MAX_MEMORY_MiB`, …). With S3 the bucket keeps serving the media, so nothing changes there.
    - The host names (`POSTGRES_HOST=db`, `REDIS_ACTIVITY_HOST=redis_activity`, `REDIS_BROKER_HOST=redis_broker`) match upstream's defaults. The bundled Redis services always listen on 6379.
    - These aren't used here: `EMAIL` (certbot), `NGINX_SETUP`, `PORT` and `FLOWER_*`.
    - Set `TRAEFIK_HOST` to the same value as `DOMAIN`, and pick an access policy (see [Public access and federation](#public-access-and-federation)).
-5. **Copy the volumes** into `./data`. Run this from this stack's directory, and change the `bookwyrm_` prefix if your project name differs:
+5. **Copy the volumes** into `./data`. Run this from this stack's directory, and change the `bookwyrm_` prefix if your project name differs. Remove the pairs the table above says to skip: `media_volume:images` with S3, `exports_volume:exports` with S3 exports, and both `redis_*` pairs with shared Redis:
 
    ```shell
    for pair in pgdata:postgres media_volume:images exports_volume:exports \
@@ -156,8 +192,15 @@ The `certbot/` directory isn't needed either, because Traefik issues its own cer
    done
    ```
 
+   Moving to a shared PostgreSQL instead: leave out `pgdata:postgres`, create the role and an empty database on the shared server, and restore the dump from step 2 into it. Export `PGPASSWORD` first, and use your `POSTGRES_HOST`, `POSTGRES_USER` and `POSTGRES_DB`:
+
+   ```shell
+   docker run --rm -i --network databases -e PGPASSWORD postgres:17 \
+     pg_restore -h postgres -U bookwyrm -d bookwyrm --no-owner < bookwyrm-before-migration.dump
+   ```
+
 6. **Point the hostname at Traefik.** The old nginx no longer holds ports 80/443, so the Traefik stack can take them on the same host. Otherwise update DNS.
-7. **Start the new stack**: set `IMAGE_TAG` to the target release, then run `docker compose up -d` and `docker compose logs -f web`. On a larger database, the first start runs all migrations since the old version and takes a while.
+7. **Start the new stack**: set `IMAGE_TAG` to the target release, then run `docker compose up -d` and `docker compose logs -f web`. On a larger database, the first start runs all migrations since the old version and takes a while. With shared Redis, fill the empty feeds once `web` is healthy: `docker compose exec web python manage.py populate_streams`.
 8. **Check the result**:
    - Log in.
    - Open a book page and some covers.
