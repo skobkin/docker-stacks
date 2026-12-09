@@ -17,7 +17,7 @@ Upstream deploys by cloning the repository and building the image with its own C
 | `celery_worker`, `celery_beat` | Background and periodic tasks: federation delivery, imports, image processing, feeds. |
 | `db` | Local PostgreSQL 17 (`local-db` profile). |
 | `db_backup` | Upstream backup image (`local-db` profile): daily `pg_dump` at 00:00 UTC into `./data/backups`, pruned at 05:00 to 14 daily, 4 weekly and then monthly dumps. Dumps use the custom format: restore them with `pg_restore`, not `psql`. |
-| `redis_activity`, `redis_broker` | Two local Redis instances (`local-redis` profile): activity feeds and the Celery broker. |
+| `redis_activity`, `redis_broker` | Two local Redis instances (`local-redis` profile). `redis_activity` holds the activity feeds, Django's cache and the login sessions. `redis_broker` holds the Celery queue. |
 
 The static files are not part of this repository. `web` writes them into `./data/static` on start (`collectstatic`), and nginx reads the same directory read-only. Uploaded media lands in `./data/images`, which `web`, the Celery services and nginx all mount. Upstream's Flower (Celery monitor) is left out of this stack for now.
 
@@ -60,7 +60,7 @@ Uploads go up to `DATA_UPLOAD_MAX_MEMORY_MiB` (100 MiB by default) in both Djang
 
 ## Database setups
 
-BookWyrm needs one PostgreSQL database and two Redis instances (activity feeds and the Celery broker). Each can be bundled with the stack or taken from a shared server on the `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)). Two settings select the setup:
+BookWyrm needs one PostgreSQL database and two Redis instances (activity feeds with cache and login sessions, and the Celery broker). Each can be bundled with the stack or taken from a shared server on the `databases` network ([_docs/databases_network.md](../_docs/databases_network.md)). Two settings select the setup:
 
 - `COMPOSE_PROFILES` starts the bundled services: `local-db` runs `db` and `db_backup`, and `local-redis` runs `redis_activity` and `redis_broker`.
 - `COMPOSE_VARIANT` must be a `*databases` variant (`traefik_databases`, or `databases` without Traefik) as soon as anything comes from the shared network, so that `web` and the Celery services join it.
@@ -170,7 +170,7 @@ This guide is for an instance installed as in upstream's [production guide](http
 | `bookwyrm_pgdata` | `./data/postgres` | required. Skip with shared PostgreSQL: restore the dump instead (step 5) |
 | `bookwyrm_media_volume` | `./data/images` | required: covers, avatars, uploads. Skip with `USE_S3=true`: the media is in the bucket |
 | `bookwyrm_exports_volume` | `./data/exports` | user exports. Skip with `USE_S3_FOR_EXPORTS=true` |
-| `bookwyrm_redis_activity_data` | `./data/redis_activity` | feeds; can be rebuilt with `populate_streams`. Skip with shared Redis |
+| `bookwyrm_redis_activity_data` | `./data/redis_activity` | feeds, cache and login sessions. Without it every user is logged out; feeds can be rebuilt with `populate_streams`. Skip with shared Redis |
 | `bookwyrm_redis_broker_data` | `./data/redis_broker` | queued Celery tasks. Skip with shared Redis |
 | `bookwyrm_backups` (v0.9.0+) | `./data/backups` | optional |
 | `bookwyrm_static_volume` | — | not needed: regenerated on start |
@@ -185,19 +185,24 @@ The `certbot/` directory isn't needed either, because Traefik issues its own cer
    docker compose exec db postgres --version
    ```
 
-   The data directory only copies over to the same PostgreSQL major version. Upstream has used 17 since at least v0.8.5, which matches `DB_IMAGE_TAG`. If your setup runs another major, set `DB_IMAGE_TAG` to it, or use a shared PostgreSQL and restore the dump. Prebuilt BookWyrm images exist from v0.8.6 on. An older v0.8.x database is brought up to the target version by the migrations on first start. Still, read the release notes of the skipped versions (see [Updating to a new release](#updating-to-a-new-release)).
-2. **Take a database dump** while the old stack is still running. Use your own `POSTGRES_USER` and `POSTGRES_DB` if you changed them:
+   The data directory only copies over to the same PostgreSQL major version. Upstream has used 17 since at least v0.8.5, which matches `DB_IMAGE_TAG`. If your setup runs an older major, set `DB_IMAGE_TAG` to it. A newer one (18 or later) does not fit the bundled `db`: the `postgres:18` images expect their volume at another path, and the PostgreSQL 17 `pg_dump` in `db_backup` cannot dump a newer server. Use a shared PostgreSQL and restore the dump instead. Prebuilt BookWyrm images exist from v0.8.6 on. An older v0.8.x database is brought up to the target version by the migrations on first start. Still, read the release notes of the skipped versions (see [Updating to a new release](#updating-to-a-new-release)).
+2. **Stop writes and take a database dump** in the old checkout. Stop nginx so no new requests arrive, and give the Celery worker a few minutes to work through the queued tasks (`docker compose logs -f celery_worker` goes quiet). Then stop everything, start only the database and dump it. Use your own `POSTGRES_USER` and `POSTGRES_DB` if you changed them:
 
    ```shell
+   docker compose stop nginx
+   # wait for the worker to finish the queue
+   docker compose stop
+   docker compose start db
    docker compose exec -T db pg_dump -U bookwyrm -Fc bookwyrm > bookwyrm-before-migration.dump
    ```
 
-3. **Stop the old stack** in the old checkout with `docker compose down`. Do not add `-v`: the volumes are only copied, so the old setup stays intact for a rollback. If the new stack will use the shared Redis, the old broker's queue does not move with it: run `docker compose stop nginx` first and give the Celery worker a few minutes to work through the queued tasks.
+   Nothing writes to the database from here on, so the dump and the copied volumes hold the same state. The dump is the source for a shared PostgreSQL and a backup otherwise.
+3. **Stop the old stack** in the old checkout with `docker compose down`. Do not add `-v`: the volumes are only copied, so the old setup stays intact for a rollback.
 4. **Prepare this stack**: copy `.env.dist` to `.env` and carry over the old `.env` values:
    - These must stay identical: `DOMAIN` and `SECRET_KEY`. So must `POSTGRES_USER`, `POSTGRES_DB` and `POSTGRES_PASSWORD` when you copy the data directory, because PostgreSQL keeps the role inside it.
    - The Redis passwords may stay or be regenerated: the bundled Redis takes them from the command line and does not store them with the data.
    - If the old setup already used a shared Redis or PostgreSQL, keep its host, port, DB indexes and passwords, and skip copying that data.
-   - Moving to the shared Redis instead of the bundled one: set the `REDIS_*` values as in [Shared PostgreSQL and Redis](#shared-postgresql-and-redis). Use that server's password (none for the repository's `redis` stack) and free DB indexes. The old feeds stay behind; rebuild them after the first start (step 7).
+   - Moving to the shared Redis instead of the bundled one: set the `REDIS_*` values as in [Shared PostgreSQL and Redis](#shared-postgresql-and-redis). Use that server's password (none for the repository's `redis` stack) and free DB indexes. The old feeds and login sessions stay behind: every user has to log in again, and the feeds are rebuilt after the first start (step 7).
    - Copy over the `EMAIL_*` settings, any S3 settings (`USE_S3`, `AWS_*`, `USE_S3_FOR_EXPORTS`, `EXPORTS_*`), and any tuning you changed (`ENABLE_*`, `PREVIEW_*`, `DATA_UPLOAD_MAX_MEMORY_MiB`, …). With S3 the bucket keeps serving the media, so nothing changes there.
    - The host names (`POSTGRES_HOST=db`, `REDIS_ACTIVITY_HOST=redis_activity`, `REDIS_BROKER_HOST=redis_broker`) match upstream's defaults. The bundled Redis services always listen on 6379.
    - These aren't used here: `EMAIL` (certbot), `NGINX_SETUP`, `PORT` and `FLOWER_*`.
@@ -212,7 +217,7 @@ The `certbot/` directory isn't needed either, because Traefik issues its own cer
    done
    ```
 
-   Moving to a shared PostgreSQL instead: leave out `pgdata:postgres`, create the role and an empty database on the shared server, and restore the dump from step 2 into it. Export `PGPASSWORD` first, and use your `POSTGRES_HOST`, `POSTGRES_USER` and `POSTGRES_DB`:
+   Moving to a shared PostgreSQL instead: leave out `pgdata:postgres`, create the role and an empty database on the shared server, and restore the dump from step 2 into it. Export `PGPASSWORD` first, and use your `POSTGRES_HOST`, `POSTGRES_USER` and `POSTGRES_DB`. The `postgres` image tag must be at least the old server's major version, or `pg_restore` cannot read the dump:
 
    ```shell
    docker run --rm -i --network databases -e PGPASSWORD postgres:17 \
@@ -227,6 +232,13 @@ The `certbot/` directory isn't needed either, because Traefik issues its own cer
    - From another fediverse account, look up a local user to confirm federation works through Traefik and Anubis.
    - Run the release-specific commands from the skipped versions' notes. For example, v0.9.4 added `repair_series` for series data, which you can check first with `--dry-run`.
 
-**Rollback**: stop this stack, then run `docker compose up -d` in the old checkout. The old volumes were not touched, so anything written after the switch is lost.
+**Rollback**: run `docker compose down` here, then `docker compose up -d` in the old checkout. The old volumes were not touched, so anything written after the switch is lost.
 
-Once the new stack has run fine for a while, remove the old setup: `docker compose down -v` in the old checkout.
+**Cleanup**: once the new stack has run fine for a while, remove the old volumes by name. Do not run `docker compose down -v` in the old checkout. Both directories are usually named `bookwyrm`, so Compose treats them as one project, and that command would also stop and remove the new stack's containers. Change the prefix as in step 5, and leave out the volumes that step 1 did not list:
+
+```shell
+docker volume rm bookwyrm_pgdata bookwyrm_media_volume bookwyrm_exports_volume \
+  bookwyrm_redis_activity_data bookwyrm_redis_broker_data bookwyrm_backups bookwyrm_static_volume
+```
+
+Then delete the old checkout.
