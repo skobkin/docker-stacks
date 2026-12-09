@@ -70,28 +70,6 @@ bots:
   #       - 'host.matches("^gts\\.domain\\.tld(?::443)?$")'
   #       - 'path.matches("^/(api(?:/|$)|users/[^/]+/(?:inbox|outbox|followers|following|collections/featured)(?:/|$)|inbox$|sharedInbox$|nodeinfo(?:/|$)|\\.well-known/(?:webfinger|nodeinfo|host-meta)(?:/|$))")'
 
-  # Optional: BookWyrm on books.domain.tld (mirrors the policy BookWyrm ships
-  # with its own bundled Anubis). Federation breaks if ActivityPub requests are
-  # challenged: inbox delivery, discovery, and JSON fetches of users, books and
-  # statuses, which share URLs with the HTML pages.
-  #
-  # - name: bookwyrm-activitypub
-  #   action: ALLOW
-  #   expression:
-  #     all:
-  #       - 'host.matches("^books\\.domain\\.tld(?::443)?$")'
-  #       - 'path.matches("^/(inbox/?$|user/[^/]+/(?:inbox|outbox)/?$|nodeinfo/|\\.well-known/(?:webfinger|nodeinfo|host-meta)/?$)") || ("Accept" in headers && (headers["Accept"].contains("application/activity+json") || headers["Accept"].contains("application/ld+json")))'
-  #
-  # RSS feeds and the web app manifest are fetched by non-browser clients. POST
-  # is allowed as upstream does it: form posts otherwise fail for some
-  # browsers, Safari in particular.
-  # - name: bookwyrm-feeds-and-forms
-  #   action: ALLOW
-  #   expression:
-  #     all:
-  #       - 'host.matches("^books\\.domain\\.tld(?::443)?$")'
-  #       - 'method == "POST" || path == "/manifest.json" || path.matches("^/user/.+/rss(?:-(?:reviews|quotes|comments))?/?$")'
-
   # Optional example: allow only a JSON API on a specific host.
   # This is safer than allowing all paths for a user-agent.
   #
@@ -242,6 +220,42 @@ bots:
   # Keep this commented unless `anubis` in your image can resolve it.
   #
   # - import: (data)/crawlers/xai.yaml
+
+  # Optional: BookWyrm on books.domain.tld (mirrors the policy BookWyrm ships
+  # with its own bundled Anubis). Federation breaks if ActivityPub requests are
+  # challenged: inbox delivery, discovery, and JSON fetches of users, books and
+  # statuses, which share URLs with the HTML pages.
+  #
+  # BookWyrm relies on the keep-internet-working import above for
+  # /.well-known/webfinger, /.well-known/nodeinfo and /.well-known/host-meta.
+  #
+  # Keep these below the pathological and AI deny imports: the Accept header
+  # is set by the client, so a scraper can send it to skip challenges.
+  #
+  # Behind the Traefik forwardAuth middleware `host` is the auth address and
+  # `method` is always GET, so these rules read X-Forwarded-Host and
+  # X-Forwarded-Method instead. The host pattern also accepts the other
+  # spellings Traefik routes (upper case, any port, trailing dot): change only
+  # the hostname inside it, in both rules.
+  #
+  # - name: bookwyrm-activitypub
+  #   action: ALLOW
+  #   expression:
+  #     all:
+  #       - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?books\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
+  #       - 'path.matches("^/(?:inbox/?$|user/[^/]+/(?:inbox|outbox)/?$|nodeinfo/)") || ("Accept" in headers && (headers["Accept"].contains("application/activity+json") || headers["Accept"].contains("application/ld+json")))'
+  #
+  # RSS feeds and the web app manifest are fetched by non-browser clients. POST
+  # is allowed as upstream does it: form posts otherwise fail for some
+  # browsers, Safari in particular. Requests that reach Anubis directly carry
+  # no X-Forwarded-Method, and reading a missing header is an error, hence the
+  # `in headers` guard.
+  # - name: bookwyrm-feeds-and-forms
+  #   action: ALLOW
+  #   expression:
+  #     all:
+  #       - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?books\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
+  #       - '("X-Forwarded-Method" in headers && headers["X-Forwarded-Method"] == "POST") || path == "/manifest.json" || path.matches("^/user/.+/rss(?:-(?:reviews|quotes|comments))?/?$")'
 
   ###########################################################################
   # Extra hard-deny rules for noisy scanners and hostile automation.

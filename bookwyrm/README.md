@@ -54,7 +54,7 @@ Other servers must reach the instance for federation to work, so a private `defa
 TRAEFIK_ACCESS_POLICY=public-access@file,anubis@file
 ```
 
-Upstream bundles its own Anubis with rules that let federation through. With the shared Anubis, enable the equivalent BookWyrm rules: uncomment the `bookwyrm-*` example in your live `anubis/config/policy.yml` (copied from [`policy.yml.dist`](../anubis/config/policy.yml.dist)) and set your hostname. Without them, remote servers get challenged and federation silently stops.
+Upstream bundles its own Anubis with rules that let federation through. With the shared Anubis, enable the equivalent BookWyrm rules: uncomment the `bookwyrm-*` example in your live `anubis/config/policy.yml` (copied from [`policy.yml.dist`](../anubis/config/policy.yml.dist)) where it stands, below the deny imports. Replace only the hostname inside the host pattern of both rules. Then run `docker compose up -d --force-recreate` in the `anubis` stack, because a plain `up -d` keeps the old policy. Without these rules, remote servers get challenged and federation silently stops.
 
 Uploads go up to `DATA_UPLOAD_MAX_MEMORY_MiB` (100 MiB by default) in both Django and nginx. The router also applies `upload-250m@file` from the Traefik stack's `shared.yml`, so that file must be in place. To use another limit, name a different middleware in `TRAEFIK_UPLOAD_MIDDLEWARE` (for example `upload-10g@file` if you raise the upload limit past 250 MiB). Set it empty to drop the middleware and leave the limit to nginx and Django. Whichever you choose, keep Traefik's limit at least as large as `DATA_UPLOAD_MAX_MEMORY_MiB`.
 
