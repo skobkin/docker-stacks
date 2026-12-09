@@ -1,54 +1,69 @@
-## 2026-08-31 - Immich: Compose refresh from upstream v3.1.0
+## 2026-12-10 - Immich: Compose refresh from upstream v3.4.2
 
 ### Affected stacks
 
 - `immich`
 
-### Changes
+### Explanation
 
-- **Redis replaced with Valkey.** `redis:6.2-alpine` is now the upstream
-  `valkey/valkey:9` image (digest-pinned). The service is still named
-  `redis` and Redis has no persistent volume, so no datastore migration
-  is needed — ephemeral queue/cache state is lost on the swap.
-- **ML image suffix selection.** The `immich-machine-learning` image tag
-  now ends with `${HWACCEL_ML_IMAGE_SUFFIX:-}`, so hardware-accelerated
-  inference actually uses the hardware-specific image
-  (`${IMMICH_VERSION}-rocm`, `-cuda`, `-openvino`, `-armnn`, `-rknn`).
-  Previously `HWACCEL_ML` only changed the device/container configuration
-  while always pulling the default (cpu) image. `HWACCEL_ML=rocm` also
-  needs `VIDEO_GROUP_ID` set to the host `video` group GID.
-- **Hardware acceleration backends.** `hwaccel.ml.yml` adds the upstream
-  `rocm` (AMD GPU) and `rknn` (Rockchip NPU) backends;
-  `hwaccel.transcoding.yml` adds `/dev/dxg` to `vaapi-wsl`. Documentation
-  URLs updated to `docs.immich.app`.
-- **Media mount path.** The upload volume target changed from
-  `/usr/src/app/upload` to `/data` (upstream v3 layout). The host-side
-  `UPLOAD_LOCATION` is unchanged and the old in-container path is still
-  supported, so no library move is required.
-- **Healthchecks** restored/enabled for `immich-server`,
-  `immich-machine-learning`, and `database` (upstream default).
-- **Default `IMMICH_VERSION`** changed from `release` to `v3`.
+The stack now follows the upstream `v3.4.2` Compose files. The local
+customizations stay: Traefik variant, bind address and port, DB sharing mode,
+bind-mounted model cache, log rotation, `unless-stopped` and the lean
+VectorChord-only PostgreSQL image.
 
-Local customizations are preserved: Traefik variant, bind address/port,
-DB sharing mode, bind-mounted model cache, log rotation, `unless-stopped`,
-and the lean VectorChord-only PostgreSQL image.
+- **Redis replaced with Valkey.** `redis:6.2-alpine` becomes upstream's
+  digest-pinned `valkey/valkey:9`. The service keeps the name `redis` and has
+  no persistent volume, so there is no data to migrate: only queue and cache
+  state is lost when it is recreated.
+- **`HWACCEL_ML` now selects the ML image too.** Each backend in
+  `hwaccel.ml.yml` sets its own hardware-specific tag (`-armnn`, `-cuda`,
+  `-rocm`, `-openvino`, `-rknn`; `openvino-wsl` uses `-openvino`). Before,
+  `HWACCEL_ML` only added devices and always ran the CPU image.
+- **New ML backends:** `rocm` (AMD GPU, needs `VIDEO_GROUP_ID`) and `rknn`
+  (Rockchip NPU). `openvino` and `openvino-wsl` no longer pass USB devices
+  through, and `openvino-wsl` no longer mounts `/dev/dri`, matching upstream.
+- **ML model revision `v2`.** `MACHINE_LEARNING_MODEL_REVISION` defaults to
+  `v2`, upstream's default since `v3.4.0`, for lower memory usage and better
+  performance. The ML service downloads the `v2` exports into a `v2/`
+  subdirectory of the model cache on first use. Set it to `main` to keep the
+  old exports.
+- **Hardware transcoding in the `default` variant.** `HWACCEL_TRANSCODING`
+  used to apply only with `COMPOSE_VARIANT=traefik`; it now applies in both
+  variants. `vaapi-wsl` also gains `/dev/dxg`.
+- **Default tag `v3`.** The server and ML images default to `v3` instead of
+  `release`, so the coming v4 release is not pulled without notice.
+- **Image overrides.** Every image's repository and tag can be overridden:
+  `IMAGE_REPOSITORY`, `ML_IMAGE_REPOSITORY`, `REDIS_IMAGE_REPOSITORY`,
+  `REDIS_IMAGE_TAG`, `DB_IMAGE_REPOSITORY` and `DB_IMAGE_TAG`. `IMMICH_VERSION`
+  stays the shared tag for the server and ML images.
+- **Media mount path.** The upload volume is mounted at `/data` instead of
+  `/usr/src/app/upload` (upstream v3 layout). The host-side `UPLOAD_LOCATION`
+  is unchanged, and Immich v3 still supports the old in-container path, so the
+  library does not move.
+- **Healthchecks** are enabled for `immich-server`, `immich-machine-learning`
+  and `database`, as upstream does.
 
 ### Migration
 
-1. Run the swap while Immich is idle (no upload/scan jobs), then recreate:
+1. If `HWACCEL_ML` is set, nothing else is needed to get the matching ML
+   image. For `HWACCEL_ML=rocm`, also set `VIDEO_GROUP_ID` to the host `video`
+   group GID (`getent group video | cut -d: -f3`).
+2. If `.env` sets `IMMICH_VERSION=release`, change it to `v3` or a specific
+   `v3.x.y` release.
+3. Recreate the stack while Immich is idle (no upload or scan jobs running):
 
    ```shell
    cd immich
+   docker compose pull
    docker compose up -d
    ```
 
-   Recreating the stack replaces Redis with Valkey and remounts media at
-   `/data`; the database keeps its existing volume.
+   This replaces Redis with Valkey and remounts the media at `/data`. The
+   database keeps its data directory.
+4. Optional: after the ML service has downloaded the `v2` models, remove the
+   old model files from `MODEL_CACHE_LOCATION`, keeping the `v2/`
+   subdirectories.
 
-2. If `HWACCEL_ML` is set to a non-cpu backend, add the matching image
-   suffix in `.env` (e.g. `HWACCEL_ML=rocm` → `HWACCEL_ML_IMAGE_SUFFIX=-rocm`,
-   plus `VIDEO_GROUP_ID` for ROCm) and run
-   `docker compose up -d --force-recreate immich-machine-learning`.
 ## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
 
 ### Affected stacks

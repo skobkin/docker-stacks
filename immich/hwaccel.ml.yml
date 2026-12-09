@@ -6,8 +6,13 @@
 
 # See https://docs.immich.app/features/ml-hardware-acceleration for info on usage.
 
+# Local change: every backend sets its own image, so HWACCEL_ML selects both the
+# device configuration and the matching hardware-specific image tag. Keep the
+# `image` key out of the immich-machine-learning service, or it overrides these.
+
 services:
   armnn:
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}-armnn'
     devices:
       - /dev/mali0:/dev/mali0
     volumes:
@@ -15,15 +20,18 @@ services:
       - /usr/lib/libmali.so:/usr/lib/libmali.so:ro # Mali driver for your chipset (always required)
 
   rknn:
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}-rknn'
     security_opt:
       - systempaths=unconfined
       - apparmor=unconfined
     devices:
       - /dev/dri:/dev/dri
 
-  cpu: {}
+  cpu:
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}'
 
   cuda:
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}-cuda'
     deploy:
       resources:
         reservations:
@@ -34,9 +42,11 @@ services:
                 - gpu
 
   rocm:
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}-rocm'
     group_add:
-      # Host 'video' group GID for AMD ROCm access (/dev/kfd). Discover with:
-      #   getent group video | cut -d: -f3
+      # Local change: upstream adds the symbolic `video` group, which resolves
+      # inside the container and may not match the host GID that owns /dev/kfd.
+      # Set VIDEO_GROUP_ID to the host GID: getent group video | cut -d: -f3
       # The default 0 (root) is harmless when unset.
       - '${VIDEO_GROUP_ID:-0}'
     devices:
@@ -44,17 +54,13 @@ services:
       - /dev/kfd:/dev/kfd
 
   openvino:
-    device_cgroup_rules:
-      - 'c 189:* rmw'
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}-openvino'
     devices:
       - /dev/dri:/dev/dri
-    volumes:
-      - /dev/bus/usb:/dev/bus/usb
 
   openvino-wsl:
+    image: '${ML_IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-machine-learning}:${IMMICH_VERSION:-v3}-openvino'
     devices:
-      - /dev/dri:/dev/dri
       - /dev/dxg:/dev/dxg
     volumes:
-      - /dev/bus/usb:/dev/bus/usb
       - /usr/lib/wsl:/usr/lib/wsl

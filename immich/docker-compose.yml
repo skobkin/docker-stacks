@@ -12,11 +12,12 @@ name: immich
 
 services:
   immich-server:
+    # Every variant in compose.features.yml also applies HWACCEL_TRANSCODING from hwaccel.transcoding.yml
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     container_name: immich_server
-    image: 'ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}'
+    image: '${IMAGE_REPOSITORY:-ghcr.io/immich-app/immich-server}:${IMMICH_VERSION:-v3}'
     volumes:
       # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
       - '${UPLOAD_LOCATION:-./upload}:/data'
@@ -39,16 +40,19 @@ services:
 
   immich-machine-learning:
     container_name: immich_machine_learning
-    # For hardware acceleration, add one of -[armnn, cuda, rocm, openvino, rknn] to the image tag.
-    # Example tag: ${IMMICH_VERSION:-release}-cuda
-    image: 'ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}${HWACCEL_ML_IMAGE_SUFFIX:-}'
-    extends: # uncomment this section for hardware acceleration - see https://docs.immich.app/features/ml-hardware-acceleration
+    # The image comes from the selected hwaccel.ml.yml backend, which adds the matching
+    # hardware-specific tag suffix (-[armnn, cuda, rocm, openvino, rknn]). Do not set `image` here.
+    # See https://docs.immich.app/features/ml-hardware-acceleration
+    extends:
       file: 'hwaccel.ml.yml'
       service: '${HWACCEL_ML:-cpu}' # set to one of [armnn, cuda, rocm, openvino, openvino-wsl, rknn] for accelerated inference - use the `-wsl` version for WSL2 where applicable
     volumes:
       - '${MODEL_CACHE_LOCATION:-./model-cache}:/cache'
     env_file:
       - .env
+    environment:
+      # Newer model exports with lower memory usage and better performance (upstream default since v3.4.0)
+      MACHINE_LEARNING_MODEL_REVISION: '${MACHINE_LEARNING_MODEL_REVISION:-v2}'
     restart: unless-stopped
     healthcheck:
       disable: false
@@ -60,9 +64,9 @@ services:
 
   redis:
     container_name: immich_redis
-    image: 'docker.io/valkey/valkey:9@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411'
+    image: '${REDIS_IMAGE_REPOSITORY:-docker.io/valkey/valkey}:${REDIS_IMAGE_TAG:-9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd}'
     healthcheck:
-      test: redis-cli ping || exit 1
+      test: redis-cli ping | grep -q PONG || exit 1
     restart: unless-stopped
     logging:
       driver: 'json-file'
@@ -72,7 +76,7 @@ services:
 
   database:
     container_name: immich_postgres
-    image: 'ghcr.io/immich-app/postgres:14-vectorchord0.4.3@sha256:da52bbead5d818adaa8077c8dcdaad0aaf93038c31ad8348b51f9f0ec1310a4d'
+    image: '${DB_IMAGE_REPOSITORY:-ghcr.io/immich-app/postgres}:${DB_IMAGE_TAG:-14-vectorchord0.4.3@sha256:da52bbead5d818adaa8077c8dcdaad0aaf93038c31ad8348b51f9f0ec1310a4d}'
     extends:
       file: 'share_db.yaml'
       service: '${DB_MODE:-internal}' # set to one of [shared, internal]
