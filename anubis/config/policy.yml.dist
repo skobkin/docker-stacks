@@ -37,9 +37,10 @@
 ##   is an evaluation error (HTTP 500), so guard it: '"X-Forwarded-Method" in
 ##   headers && ...'. `host`/`method` themselves only work when Anubis is
 ##   reached directly with no forwardAuth in front.
-## - Hostnames below (git.domain.tld, gts.domain.tld) are placeholders: replace
-##   EVERY occurrence in the live policy.yml (the Forgejo one appears in the
-##   &forgejo-host anchor and again in forgejo-assistants-scope).
+## - Hostnames below (git.domain.tld, gts.domain.tld, books.domain.tld) are
+##   placeholders: replace EVERY occurrence in the live policy.yml (the Forgejo
+##   one appears in the &forgejo-host anchor and again in
+##   forgejo-assistants-scope).
 ## - Client IPs: remote_addresses rules read X-Real-Ip, which Traefik sets from
 ##   the connecting address. If another proxy sits in front of Traefik, see
 ##   "Client addresses and proxies" in anubis/README.md.
@@ -309,10 +310,38 @@ bots:
         - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?gts\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
         - 'path.matches("^/(?:api(?:/|$)|oauth/(?:token|revoke)$|users/[^/]+(?:/(?:inbox|outbox|followers|following|main-key|collections/featured|statuses)(?:/|$)|/?$)|inbox$|sharedInbox$|nodeinfo(?:/|$)|emoji/|fileserver/|\\.well-known/(?:webfinger|nodeinfo|host-meta)(?:/|$))")'
 
+  # Optional: BookWyrm on books.domain.tld (mirrors the policy BookWyrm ships
+  # with its own bundled Anubis). Federation breaks if ActivityPub requests are
+  # challenged: inbox delivery, discovery, and JSON fetches of users, books and
+  # statuses, which share URLs with the HTML pages. /.well-known/webfinger,
+  # nodeinfo and host-meta are already allowed sitewide by keep-internet-working.
+  #
+  # Below the deny block on purpose: the Accept header is set by the client,
+  # so a scraper can send it to skip challenges. Replace the hostname in both
+  # rules (see the host matcher notes at the top).
+  #
+  # - name: bookwyrm-activitypub
+  #   action: ALLOW
+  #   expression:
+  #     all:
+  #       - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?books\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
+  #       - 'path.matches("^/(?:inbox/?$|user/[^/]+/(?:inbox|outbox)/?$|nodeinfo/)") || ("Accept" in headers && (headers["Accept"].contains("application/activity+json") || headers["Accept"].contains("application/ld+json")))'
+  #
+  # RSS feeds and the web app manifest are fetched by non-browser clients. POST
+  # is allowed as upstream does it: form posts otherwise fail for some
+  # browsers, Safari in particular. X-Forwarded-Method needs the `in headers`
+  # guard (see the notes at the top).
+  # - name: bookwyrm-feeds-and-forms
+  #   action: ALLOW
+  #   expression:
+  #     all:
+  #       - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?books\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
+  #       - '("X-Forwarded-Method" in headers && headers["X-Forwarded-Method"] == "POST") || path == "/manifest.json" || path.matches("^/user/.+/rss(?:-(?:reviews|quotes|comments))?/?$")'
+
   # Requests made by Cloudflare Workers. Cloudflare adds CF-Worker to every
   # fetch() a Worker makes, whether or not your site is behind Cloudflare.
-  # Below the GoToSocial rule on purpose: federating servers can run on
-  # Workers. The Forgejo API was allowed further up.
+  # Below the GoToSocial and BookWyrm rules on purpose: federating servers can
+  # run on Workers. The Forgejo API was allowed further up.
   - name: cloudflare-workers
     headers_regex:
       CF-Worker: .*
@@ -456,42 +485,6 @@ bots:
   #       - 'userAgent.matches("(?i)(Mozilla|Chrome|Firefox|Safari|AppleWebKit|Gecko)")'
   #       - 'path.matches("^/[^/]+/[^/]+/(?:src|raw|blame|commits|commit)(?:/|$)")'
   #       - 'missingHeader(headers, "Referer")'
-
-  # Optional: BookWyrm on books.domain.tld (mirrors the policy BookWyrm ships
-  # with its own bundled Anubis). Federation breaks if ActivityPub requests are
-  # challenged: inbox delivery, discovery, and JSON fetches of users, books and
-  # statuses, which share URLs with the HTML pages.
-  #
-  # BookWyrm relies on the keep-internet-working import above for
-  # /.well-known/webfinger, /.well-known/nodeinfo and /.well-known/host-meta.
-  #
-  # Keep these below the pathological and AI deny imports: the Accept header
-  # is set by the client, so a scraper can send it to skip challenges.
-  #
-  # Behind the Traefik forwardAuth middleware `host` is the auth address and
-  # `method` is always GET, so these rules read X-Forwarded-Host and
-  # X-Forwarded-Method instead. The host pattern also accepts the other
-  # spellings Traefik routes (upper case, any port, trailing dot): change only
-  # the hostname inside it, in both rules.
-  #
-  # - name: bookwyrm-activitypub
-  #   action: ALLOW
-  #   expression:
-  #     all:
-  #       - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?books\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
-  #       - 'path.matches("^/(?:inbox/?$|user/[^/]+/(?:inbox|outbox)/?$|nodeinfo/)") || ("Accept" in headers && (headers["Accept"].contains("application/activity+json") || headers["Accept"].contains("application/ld+json")))'
-  #
-  # RSS feeds and the web app manifest are fetched by non-browser clients. POST
-  # is allowed as upstream does it: form posts otherwise fail for some
-  # browsers, Safari in particular. Requests that reach Anubis directly carry
-  # no X-Forwarded-Method, and reading a missing header is an error, hence the
-  # `in headers` guard.
-  # - name: bookwyrm-feeds-and-forms
-  #   action: ALLOW
-  #   expression:
-  #     all:
-  #       - 'headers["X-Forwarded-Host"].matches("(?i)^\\[?books\\.domain\\.tld\\.?\\]?(?::[^:]*)?$")'
-  #       - '("X-Forwarded-Method" in headers && headers["X-Forwarded-Method"] == "POST") || path == "/manifest.json" || path.matches("^/user/.+/rss(?:-(?:reviews|quotes|comments))?/?$")'
 
   ###########################################################################
   # Suspicious clients: challenge, do not deny.
