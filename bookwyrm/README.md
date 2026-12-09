@@ -71,32 +71,99 @@ REDIS_BROKER_DB_INDEX=1
 
 `POSTGRES_HOST` is the database container's name on that network, or the network gateway IP for PostgreSQL running on the host. With an empty `COMPOSE_PROFILES`, the local `db`, Redis and `db_backup` services are not started, so back up the shared database yourself. One Redis server can host both logical instances on different DB indexes. Set the `REDIS_*_PASSWORD` values to whatever that server expects, or leave them empty if it has no password.
 
-## Upgrading
+## Updating to a new release
 
-Upstream publishes only exact `vX.Y.Z` image tags, and `latest` lags behind when a version is tagged without a GitHub release. Pin `IMAGE_TAG` and `DB_BACKUP_IMAGE_TAG` and upgrade deliberately:
+Upstream's [update guide](https://docs.joinbookwyrm.com/updating.html) pulls the `production` branch and rebuilds the image with `./bw-dev update`. Here the image is prebuilt, and the `web` entrypoint already runs `migrate`, `compile_themes` and `collectstatic`. For each release:
 
-1. Read the release notes for every version you skip.
-2. Take a database backup.
-3. Set the new tags in `.env`, then `docker compose pull && docker compose up -d`.
+1. **Pick the target tag** from the [releases](https://codeberg.org/bookwyrm-social/bookwyrm/releases). Releases up to v0.10.2 are also on [GitHub](https://github.com/bookwyrm-social/bookwyrm/releases), and some versions are tags without release notes. Image tags are exact (`vX.Y.Z`). Don't rely on `latest`.
+2. **Read the notes of every release** between your version and the target. Look for breaking changes and for management commands to run after upgrading.
+3. **Check what upstream changed in its deployment files.** Compare the tags (`https://codeberg.org/bookwyrm-social/bookwyrm/compare/vOLD...vNEW`) for `docker-compose.yml`, `nginx/` and `.env.example`. This stack copies the Celery commands and queue list, the nginx locations and the settings from them. If any of those changed, update the stack first.
+4. **Back up the database:**
 
-`web` applies migrations on start, and the Celery services wait until it is healthy. Some releases ask for extra management commands, which run as `docker compose exec web python manage.py <command>`.
+   ```shell
+   docker compose exec db_backup bookwyrm-backup.sh
+   ```
 
-## Moving from an upstream source checkout
+   The dump lands in `./data/backups`, named after today's date, so it replaces today's earlier dump. With a shared database, use your own backup instead.
+5. **Set `IMAGE_TAG` and `DB_BACKUP_IMAGE_TAG`** in `.env` to the new version.
+6. **Pull and restart:**
 
-An instance deployed with upstream's own Compose file keeps its data in named volumes such as `<project>_pgdata` and `<project>_media_volume`. The container paths are the same here, so the data moves over as-is:
+   ```shell
+   docker compose pull
+   docker compose up -d
+   ```
 
-| Upstream volume | Here |
-|---|---|
-| `pgdata` | `./data/postgres` |
-| `media_volume` | `./data/images` |
-| `exports_volume` | `./data/exports` |
-| `redis_activity_data` | `./data/redis_activity` |
-| `redis_broker_data` | `./data/redis_broker` |
-| `backups` | `./data/backups` |
-| `static_volume` | not needed: regenerated on start |
+   `web` runs migrations before gunicorn starts. Until it is healthy again, nginx returns 502 and the Celery services wait.
+7. **Watch the start-up** with `docker compose logs -f web`, until `Static assets collected` is followed by gunicorn listening. Then check that `docker compose ps` shows everything healthy.
+8. **Run any commands** the release notes ask for:
 
-1. Back up the database with `pg_dump`, and keep a copy of the media.
-2. Stop the old stack.
-3. Copy each volume's contents into the matching directory. Keep ownership as it is: use `cp -a` as root.
-4. Carry over the old `.env` values. Most names match. `DOMAIN`, `SECRET_KEY` and all passwords must stay the same.
-5. Start this stack with the target `IMAGE_TAG`. Prebuilt images exist from v0.8.6 on, and BookWyrm's migrations bring an older v0.8.x database up to the target version in one run. Rehearse on a copy of the data first, then check the release notes of the skipped versions for manual steps. For example, v0.9.4 adds `repair_series` for series data.
+   ```shell
+   docker compose exec web python manage.py <command>
+   ```
+
+If home feeds look wrong after an update, rebuild them from the database:
+
+```shell
+docker compose exec web python manage.py populate_streams
+```
+
+If something has gone badly wrong, clear them first with `erase_streams`.
+
+## Migrating from the upstream installation
+
+This guide is for an instance installed as in upstream's [production guide](https://docs.joinbookwyrm.com/install-prod.html): a checkout of the `production` branch, images built with `docker compose up --build`, and upstream's nginx with certbot on ports 80/443. That setup keeps its data in named volumes, which Compose prefixes with the project name (the checkout's directory name by default, so `bookwyrm_pgdata` and so on). The container paths are the same here, so the data copies over as it is:
+
+| Upstream volume | This stack | |
+|---|---|---|
+| `bookwyrm_pgdata` | `./data/postgres` | required |
+| `bookwyrm_media_volume` | `./data/images` | required: covers, avatars, uploads |
+| `bookwyrm_exports_volume` | `./data/exports` | user exports |
+| `bookwyrm_redis_activity_data` | `./data/redis_activity` | feeds; can be rebuilt with `populate_streams` |
+| `bookwyrm_redis_broker_data` | `./data/redis_broker` | queued Celery tasks |
+| `bookwyrm_backups` (v0.9.0+) | `./data/backups` | optional |
+| `bookwyrm_static_volume` | — | not needed: regenerated on start |
+
+The `certbot/` directory isn't needed either, because Traefik issues its own certificate.
+
+1. **Check the running version and the volume names** in the old checkout:
+
+   ```shell
+   git describe --tags
+   docker volume ls --filter name=bookwyrm_
+   ```
+
+   Prebuilt images exist from v0.8.6 on. An older v0.8.x database is brought up to the target version by the migrations on first start. Still, read the release notes of the skipped versions (see [Updating to a new release](#updating-to-a-new-release)).
+2. **Take a database dump** while the old stack is still running. Use your own `POSTGRES_USER` and `POSTGRES_DB` if you changed them:
+
+   ```shell
+   docker compose exec -T db pg_dump -U bookwyrm -Fc bookwyrm > bookwyrm-before-migration.dump
+   ```
+
+3. **Stop the old stack** in the old checkout with `docker compose down`. Do not add `-v`: the volumes are only copied, so the old setup stays intact for a rollback.
+4. **Prepare this stack**: copy `.env.dist` to `.env` and carry over the old `.env` values:
+   - These must stay identical: `DOMAIN`, `SECRET_KEY`, `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `REDIS_ACTIVITY_PASSWORD` and `REDIS_BROKER_PASSWORD`.
+   - Copy over the `EMAIL_*` settings, any S3 (`USE_S3`, `AWS_*`) settings, and any tuning you changed (`ENABLE_*`, `PREVIEW_*`, `DATA_UPLOAD_MAX_MEMORY_MiB`, …).
+   - The host names (`POSTGRES_HOST=db`, `REDIS_ACTIVITY_HOST=redis_activity`, `REDIS_BROKER_HOST=redis_broker`) match upstream's defaults. The bundled Redis services always listen on 6379.
+   - These aren't used here: `EMAIL` (certbot), `NGINX_SETUP`, `PORT` and `FLOWER_*`.
+   - Set `TRAEFIK_HOST` to the same value as `DOMAIN`, and pick an access policy (see [Public access and federation](#public-access-and-federation)).
+5. **Copy the volumes** into `./data`. Run this from this stack's directory, and change the `bookwyrm_` prefix if your project name differs:
+
+   ```shell
+   for pair in pgdata:postgres media_volume:images exports_volume:exports \
+               redis_activity_data:redis_activity redis_broker_data:redis_broker; do
+     docker run --rm -v "bookwyrm_${pair%%:*}:/from:ro" -v "$PWD/data/${pair##*:}:/to" \
+       alpine cp -a /from/. /to/
+   done
+   ```
+
+6. **Point the hostname at Traefik.** The old nginx no longer holds ports 80/443, so the Traefik stack can take them on the same host. Otherwise update DNS.
+7. **Start the new stack**: set `IMAGE_TAG` to the target release, then run `docker compose up -d` and `docker compose logs -f web`. On a larger database, the first start runs all migrations since the old version and takes a while.
+8. **Check the result**:
+   - Log in.
+   - Open a book page and some covers.
+   - From another fediverse account, look up a local user to confirm federation works through Traefik and Anubis.
+   - Run the release-specific commands from the skipped versions' notes. For example, v0.9.4 added `repair_series` for series data, which you can check first with `--dry-run`.
+
+**Rollback**: stop this stack, then run `docker compose up -d` in the old checkout. The old volumes were not touched, so anything written after the switch is lost.
+
+Once the new stack has run fine for a while, remove the old setup: `docker compose down -v` in the old checkout.
