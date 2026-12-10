@@ -13,6 +13,11 @@ http:
       entrypoints: websecure
       middlewares: test-access,anubis
       service: test-whoami
+    test-books:
+      rule: "Host(`books.domain.tld`)"
+      entrypoints: websecure
+      middlewares: test-access,anubis
+      service: test-whoami
     test-app:
       rule: "Host(`app.domain.tld`)"
       entrypoints: websecure

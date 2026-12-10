@@ -20,7 +20,7 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-GIT, GTS, APP = "git.domain.tld", "gts.domain.tld", "app.domain.tld"
+GIT, GTS, BOOKS, APP = "git.domain.tld", "gts.domain.tld", "books.domain.tld", "app.domain.tld"
 PASSWORD = "Test-pass-123456"
 AUTH = "Basic " + base64.b64encode(("tester:" + PASSWORD).encode()).decode()
 CALLBACK = "https://app.domain.tld/callback"
@@ -103,6 +103,19 @@ FORGEJO = {
     "/api/v1/repos/tester/demo/releases": (200, b'"tag_name":"v1"'),
     "/api/v1/repos/tester/demo/raw/README.md": (200, b"# demo"),
     "/api/v1/repos/tester/demo/archive/main.tar.gz": (200, b"\x1f\x8b"),
+    "/api/v1/users/searchlight": (200, b'"login":"searchlight"'),
+    # an owner whose name is also an exploit-path token
+    "/solr": (200, b"<title>solr - "),
+    # what the open pages call in the background; anonymous, so Forgejo
+    # redirects to the login page or answers without data
+    "/tester/demo/markup": (303, b"/user/login"),
+    "/tester/demo/action/star": (303, b"/user/login"),
+    "/tester/demo/pull/2/target_branch": (303, b"/user/login"),
+    "/notifications/new": (303, b"/user/login"),
+    "/user/stopwatches": (303, b"/user/login"),
+    "/repo/search?q=demo": (303, b"/user/login"),
+    "/user/events": (200, b"event: close"),
+    "/explore/topics/search?q=x": (200, b'"topics"'),
 }
 
 ctx = ssl._create_unverified_context()
@@ -168,7 +181,8 @@ def verdict(path, host, method, status, headers, body):
         want_status, marker = FORGEJO.get(path, (None, None))
     else:  # whoami echoes the request line it received
         want_status, marker = 200, ("%s %s HTTP/1.1" % (method, path)).encode()
-    if status == want_status and (method == "HEAD" or marker in body):
+    if status == want_status and (method == "HEAD" or marker in body
+                                  or marker.decode("latin-1") in headers.get("Location", "")):
         return "allow"
     return got
 
@@ -217,6 +231,9 @@ def setup():
                         body=part, headers={"Authorization": AUTH,
                                             "Content-Type": "multipart/form-data; boundary=x"}))
         push_manifest()
+        for name in ("searchlight", "solr"):
+            created(api("POST", "/api/v1/admin/users", {"username": name, "email": name + "@example.com",
+                                                         "password": PASSWORD, "must_change_password": False}))
     commits = json.loads(created(api("GET", repo + "/commits?limit=1&sha=main")))
     sha = commits[0]["sha"]
     for table_path in [p for p in FORGEJO if "{sha}" in p]:
@@ -371,6 +388,40 @@ def policy_tests(sha):
         for ua in (BROWSER, CURL, UNKNOWN, CLAUDE, GO, GATUS):
             expect("open", "allow", path, ua)
 
+    # --- requests the open pages send without loading a page ---
+    for method, path in (("POST", "/tester/demo/markup"), ("POST", "/tester/demo/action/star"),
+                         ("POST", "/tester/demo/pull/2/target_branch"), ("GET", "/user/events"),
+                         ("GET", "/notifications/new"), ("GET", "/user/stopwatches"),
+                         ("GET", "/repo/search?q=demo"), ("GET", "/explore/topics/search?q=x")):
+        for ua in (BROWSER, CURL, UNKNOWN):
+            expect("open-page-requests", "allow", path, ua, method=method, body=b"")
+        expect("open-page-requests-claude", "deny", path, CLAUDE, method=method, body=b"")
+        expect("open-page-requests-abusive", "deny", path, BROWSER, method=method, body=b"", ip=IP_ALIBABA)
+    # writes to expensive routes and account pages stay behind the usual rules
+    for path in ("/tester/demo/archive/main.tar.gz", "//tester//demo//archive/main.zip",
+                 "/tester/demo/compare/main...feature", "/tester/demo/src/branch/main"):
+        expect("open-page-requests-expensive", "challenge", path, BROWSER, method="POST", body=b"")
+        expect("open-page-requests-expensive", "deny", path, CURL, method="POST", body=b"")
+    for path in ("/user/login", "/user/sign_up", "/user/forgot_password", "/repo/create", "/org/create"):
+        expect("open-page-requests-account", "challenge", path, BROWSER, method="POST", body=b"")
+    # other GET pages still need a challenge
+    for path in ("/tester/demo/branches", "/tester/demo/action/star", "/user/settings", "/explore/topics"):
+        expect("open-page-requests-get", "challenge", path, BROWSER)
+
+    # --- exploit paths ---
+    for host in (GIT, GTS, APP):
+        for path in ("/.env", "/.git/config", "/.GIT/HEAD", "/_profiler/phpinfo"):
+            expect("exploit-path", "deny", path, BROWSER, host=host)
+    for path in ("/solr/admin/cores", "/cgi-bin/luci", "/wp-admin/install.php", "/vendor/phpunit/x", "/HNAP1"):
+        for host in (GTS, APP):
+            expect("exploit-path-other-host", "deny", path, BROWSER, host=host)
+        # on Forgejo these are possible owner names, so the usual rules apply
+        status, headers, body = request(path, CURL)
+        got = outcome(status, headers, body)
+        check("exploit-path-forgejo", got in ("status-404", "challenge"), "%s: %s" % (path, got))
+    for ua in (BROWSER, CURL, UNKNOWN):
+        expect("exploit-path-forgejo-owner", "allow", "/solr", ua)
+
     # --- expensive routes ---
     for path in source + archive:
         # "" and None: upstream's no-User-Agent rule denies them first
@@ -442,7 +493,11 @@ def policy_tests(sha):
     # --- GoToSocial and unrelated services ---
     for method, path in (("GET", "/api/v1/instance"), ("GET", "/users/someone"), ("POST", "/users/someone/inbox"),
                          ("POST", "/inbox"), ("POST", "/oauth/token"), ("GET", "/.well-known/webfinger"),
-                         ("GET", "/nodeinfo/2.0"), ("GET", "/fileserver/a/b")):
+                         ("GET", "/nodeinfo/2.0"), ("GET", "/fileserver/a/b"),
+                         ("GET", "/users/someone/accepts/01ABC"), ("GET", "/users/someone/authorizations/01ABC"),
+                         ("GET", "/users/someone/like_requests/01ABC"),
+                         ("GET", "/users/someone/reply_requests/01ABC"),
+                         ("GET", "/users/someone/announce_requests/01ABC")):
         for ua in (CURL, "okhttp/4.12", "undici", GO):
             expect("gts-machine", "allow", path, ua, host=GTS, method=method)
     expect("gts-web", "challenge", "/@someone", CURL, host=GTS)
@@ -457,6 +512,45 @@ def policy_tests(sha):
     expect("app-browser", "challenge", "/", BROWSER, host=APP)
     for ua in (GO, GATUS):
         expect("app-infra", "allow", "/", ua, host=APP)
+    bookwyrm_tests()
+
+
+def bookwyrm_tests():
+    """The optional BookWyrm rules, which run.sh uncomments."""
+    machine = [("POST", "/inbox"), ("POST", "/user/mouse/inbox"), ("GET", "/user/mouse/outbox"),
+               ("GET", "/nodeinfo/2.0"), ("GET", "/.well-known/webfinger?resource=acct:mouse@books.domain.tld"),
+               ("GET", "/user/mouse/rss"), ("GET", "/user/mouse/rss-reviews"), ("GET", "/manifest.json")]
+    for method, path in machine:
+        for ua in (CURL, "okhttp/4.12", "undici", "python-requests/2.32", GO):
+            expect("books-machine", "allow", path, ua, host=BOOKS, method=method, body=b"" if method == "POST" else None)
+    pages = ["/user/mouse", "/book/1", "/user/mouse/review/2"]
+    for path in pages:
+        for accept in ("application/activity+json", 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"'):
+            for ua in (CURL, "undici", "okhttp/4.12"):
+                expect("books-activitypub", "allow", path, ua, host=BOOKS, headers={"Accept": accept})
+        for ua in (CURL, "undici", BROWSER):
+            expect("books-web", "challenge", path, ua, host=BOOKS, headers={"Accept": "text/html"})
+    expect("books-form-post", "allow", "/login", BROWSER, host=BOOKS, method="POST", body=b"")
+    ap = {"Accept": "application/activity+json"}
+    for ip in (IP_ALIBABA, IP_HUAWEI):
+        expect("books-abusive-network", "deny", "/user/mouse", CURL, host=BOOKS, ip=ip, headers=ap)
+        expect("books-abusive-network", "deny", "/inbox", CURL, host=BOOKS, ip=ip, method="POST", body=b"")
+    for ua in ("Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+               "Mozilla/5.0 (compatible; Bytespider)", "sqlmap/1.8", CHATGPT):
+        expect("books-denied-agent", "deny", "/user/mouse", ua, host=BOOKS, headers=ap)
+    expect("books-exploit-path", "deny", "/.env", CURL, host=BOOKS, headers=ap)
+    expect("books-lightpanda", "deny", "/user/mouse", BROWSER, host=BOOKS,
+           headers=dict(ap, **{"Sec-Ch-Ua": '"Lightpanda";v="1"'}))
+    worker = {"CF-Worker": "x.example"}
+    expect("books-from-worker", "allow", "/inbox", "undici", host=BOOKS, method="POST", body=b"", headers=worker)
+    expect("books-from-worker", "allow", "/user/mouse", "undici", host=BOOKS, headers=dict(ap, **worker))
+    expect("books-web-from-worker", "deny", "/user/mouse", BROWSER, host=BOOKS, headers=worker)
+    # the Accept header opens nothing on other hosts
+    expect("books-accept-elsewhere", "challenge", "/", CURL, host=APP, headers=ap)
+    for host in host_variants(BOOKS):
+        expect("books-variant-machine", "allow", "/inbox", "undici", host=host, method="POST", body=b"")
+        expect("books-variant-activitypub", "allow", "/user/mouse", CURL, host=host, headers=ap)
+        expect("books-variant-web", "withheld", "/user/mouse", CURL, host=host)
 
 
 def host_variants(name):
@@ -483,6 +577,10 @@ def host_variant_tests():
         for ua in (BROWSER, UNKNOWN, CLAUDE):
             expect("variant-open", "allow", "/tester/demo", ua, host=host)
         expect("variant-assets", "allow", "/assets/css/index.css", BROWSER, host=host)
+        expect("variant-forgejo-owner", "allow", "/solr", BROWSER, host=host)
+        expect("variant-exploit-path", "deny", "/.git/config", BROWSER, host=host)
+        expect("variant-open-page-request", "allow", "/tester/demo/markup", BROWSER, method="POST", body=b"",
+               host=host)
         expect("variant-claude-write", "deny", "/tester/demo/issues", CLAUDE, method="POST", host=host)
         expect("variant-assistant-read", "allow", src_path, CHATGPT, ip=IP_OPENAI, host=host)
         expect("variant-assistant-scope", "deny", "/user/login", CHATGPT, ip=IP_OPENAI, host=host)
@@ -582,8 +680,12 @@ def ratelimit_tests():
     got = burst(20, "/api/v1/repos/tester/demo/raw/README.md", CURL)
     check("limit-api", got.count("allow") >= 3 and "limited" in got, str(got))
     for path, ua in (("/tester/demo", CURL), ("/tester/demo.git/info/refs?service=git-upload-pack", GITUA),
-                     ("/api/v1/version", CURL), ("/api/v1/repos/tester/demo/releases", CURL)):
-        got = burst(20, path, ua)
+                     ("/api/v1/version", CURL), ("/api/v1/repos/tester/demo/releases", CURL),
+                     # tester/search is an image; "search" is also an expensive route name
+                     ("/v2/tester/search/manifests/latest", "docker/28.0"),
+                     ("/api/v1/users/searchlight", CURL)):
+        auth = {"Authorization": AUTH} if path.startswith("/v2/") else {}
+        got = burst(20, path, ua, headers=auth)
         check("limit-not-applied", got == ["allow"] * 20, "%s %s" % (path, got))
 
 

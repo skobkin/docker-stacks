@@ -1,7 +1,8 @@
 # Regression test environment for the shipped Anubis policy. Run it with
 # ./run.sh; see the "Regression tests" section in ../README.md.
 #
-# It uses the real policy.yml.dist, the real Traefik anubis.yml.dist and the
+# It uses the real policy.yml.dist (with the optional BookWyrm rules
+# uncommented, see run.sh), the real Traefik anubis.yml.dist and the
 # real Forgejo Traefik labels (including the rate-limit variant). Everything
 # else here is test scaffolding.
 #
@@ -58,10 +59,11 @@ services:
       TARGET: " "
       POLICY_FNAME: /config/policy.yml
       PUBLIC_URL: https://git.domain.tld
-      REDIRECT_DOMAINS: git.domain.tld,gts.domain.tld,app.domain.tld
+      REDIRECT_DOMAINS: git.domain.tld,gts.domain.tld,books.domain.tld,app.domain.tld
       COOKIE_DOMAIN: .domain.tld
     volumes:
-      - ../config/policy.yml.dist:/config/policy.yml:ro
+      # run.sh points TEST_POLICY at a copy with the BookWyrm rules uncommented
+      - ${TEST_POLICY:-../config/policy.yml.dist}:/config/policy.yml:ro
     networks: [traefik]
 
   forgejo:
@@ -80,7 +82,7 @@ services:
     tmpfs:
       - /data
 
-  # Stands in for GoToSocial and for an unrelated protected service.
+  # Stands in for GoToSocial, BookWyrm and an unrelated protected service.
   whoami:
     image: traefik/whoami:latest
     networks: [traefik]

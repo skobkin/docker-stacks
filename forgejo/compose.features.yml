@@ -40,8 +40,10 @@ services:
       # the client sent: one bucket per router. Grouping by request host would give
       # every spelling of the hostname (case, port, trailing dot) its own bucket.
       traefik.http.middlewares.forgejo-limit-bucket.headers.customrequestheaders.X-Forgejo-Limit-Bucket: "all"
-      # Web: source browsing, history, diffs, archives.
-      traefik.http.routers.forgejo-expensive-web.rule: "Host(`${TRAEFIK_HOST}`) && PathRegexp(`^/+(explore/+code(/|$$)|[^/]+/+[^/]+/+((src|raw|media|render|blame|blob_excerpt|find|tree-list|search|commits|commit|compare|activity|graph|archive)(/|$$)|pulls/+[0-9]+(\\.diff|\\.patch|/+files|/+commits/+[^/])))`)"
+      # Web: source browsing, history, diffs, archives. Reserved first segments
+      # are excluded as in the Anubis rule: /v2/<owner>/<image>/... (container
+      # registry) and /api/packages/... are not repository pages.
+      traefik.http.routers.forgejo-expensive-web.rule: "Host(`${TRAEFIK_HOST}`) && PathRegexp(`^/+(explore/+code(/|$$)|[^/]+/+[^/]+/+((src|raw|media|render|blame|blob_excerpt|find|tree-list|search|commits|commit|compare|activity|graph|archive)(/|$$)|pulls/+[0-9]+(\\.diff|\\.patch|/+files|/+commits/+[^/])))`) && !PathRegexp(`^/+(\\.|(api|v2|assets|user|admin|org|repo|notifications|login|-)/)`)"
       traefik.http.routers.forgejo-expensive-web.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
       traefik.http.routers.forgejo-expensive-web.service: "forgejo"
       traefik.http.routers.forgejo-expensive-web.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file},forgejo-web-per-client,forgejo-limit-bucket,forgejo-web-inflight"
@@ -52,7 +54,7 @@ services:
       traefik.http.middlewares.forgejo-web-inflight.inflightreq.amount: "${FORGEJO_WEB_MAX_INFLIGHT:-32}"
       traefik.http.middlewares.forgejo-web-inflight.inflightreq.sourcecriterion.requestheadername: "X-Forgejo-Limit-Bucket"
       # API: file contents, git objects, history, archives, searches.
-      traefik.http.routers.forgejo-expensive-api.rule: "Host(`${TRAEFIK_HOST}`) && PathRegexp(`^/+api/+v1/+(repos/+[^/]+/+[^/]+/+((archive|raw|media|contents|compare|commits|git/+(trees|blobs|commits))(/|$$)|pulls/+[0-9]+(\\.diff|\\.patch|/+files))|(repos|users)/+search|repos/+issues/+search)`)"
+      traefik.http.routers.forgejo-expensive-api.rule: "Host(`${TRAEFIK_HOST}`) && PathRegexp(`^/+api/+v1/+(repos/+[^/]+/+[^/]+/+((archive|raw|media|contents|compare|commits|git/+(trees|blobs|commits))(/|$$)|pulls/+[0-9]+(\\.diff|\\.patch|/+files))|((repos|users)/+search|repos/+issues/+search)(/|$$))`)"
       traefik.http.routers.forgejo-expensive-api.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
       traefik.http.routers.forgejo-expensive-api.service: "forgejo"
       traefik.http.routers.forgejo-expensive-api.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file},forgejo-api-per-client,forgejo-limit-bucket,forgejo-api-inflight"

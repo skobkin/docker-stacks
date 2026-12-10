@@ -7,8 +7,38 @@
 #   KEEP=1 ./run.sh       leave the containers running for debugging
 #
 # TEST_ANUBIS_TAG, TEST_TRAEFIK_TAG and TEST_FORGEJO_TAG select other versions.
+#
+# Do not run it next to a live Traefik that reads this Docker host: the test
+# Forgejo carries the real router names from forgejo/compose.features.yml, and
+# a Traefik that sees a router defined twice with different rules drops it, so
+# the live Forgejo would be unreachable during the run. The script stops when
+# it finds another Traefik container. ALLOW_OTHER_TRAEFIK=1 skips that check;
+# use it only if that Traefik ignores these containers (a provider constraint).
 set -eu
 cd "$(dirname "$0")"
+
+if [ -z "${ALLOW_OTHER_TRAEFIK:-}" ]; then
+	others=$(docker ps --format '{{.Label "com.docker.compose.project"}}\t{{.Image}}\t{{.Names}}' |
+		awk -F '\t' '$1 != "anubis-policy-test" && tolower($2) ~ /traefik/ { print $3 " (" $2 ")" }')
+	if [ -n "$others" ]; then
+		echo "Another Traefik runs on this Docker host:" >&2
+		echo "$others" >&2
+		echo "It would drop the live Forgejo router while the tests run. See the top of $0." >&2
+		exit 1
+	fi
+fi
+
+# BookWyrm's rules ship commented out; test them uncommented, everything else
+# exactly as shipped.
+policy_dir=$(mktemp -d)
+export TEST_POLICY="$policy_dir/policy.yml"
+awk '
+	/^  # - name: bookwyrm-/ { on = 1 }
+	on && !/^  # (- |  )/ { on = 0 }
+	on { sub(/^  # /, "  ") }
+	{ print }
+' ../config/policy.yml.dist > "$TEST_POLICY"
+chmod a+r "$TEST_POLICY"
 
 export TRAEFIK_HOST=git.domain.tld
 export TRAEFIK_ACCESS_POLICY=test-access@file,anubis@file
@@ -28,12 +58,16 @@ cleanup() {
 	fi
 	if [ -z "${KEEP:-}" ]; then
 		docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+		rm -rf "$policy_dir"
 	fi
 }
 
 start_forgejo() {
 	# /data is a tmpfs, so every (re)creation needs the test user again
-	docker compose up -d --quiet-pull "$@" >/dev/null 2>&1
+	if ! out=$(docker compose up -d --quiet-pull "$@" 2>&1); then
+		printf '%s\n' "$out" >&2
+		exit 1
+	fi
 	i=0
 	until docker compose exec -T forgejo curl -fs http://127.0.0.1:3000/api/healthz >/dev/null 2>&1; do
 		i=$((i + 1))
