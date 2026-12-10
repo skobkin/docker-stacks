@@ -1,9 +1,13 @@
 services:
+  # default: publish the server on BIND_ADDRESS:BIND_PORT for a reverse proxy of your own.
   default:
     extends:
       file: 'hwaccel.transcoding.yml'
       service: '${HWACCEL_TRANSCODING:-cpu}'
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-2283}:2283'
 
+  # traefik: reachable only through Traefik; no published port.
   traefik:
     extends:
       file: 'hwaccel.transcoding.yml'

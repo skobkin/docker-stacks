@@ -54,7 +54,7 @@ This document tracks all exposed ports across Docker stacks to prevent conflicts
 | i2pd                    | i2pd              | 7656                | 7656           | ❌       | TCP      | SAM bridge                          |
 | i2pd                    | i2pd              | 7654                | 7654           | ❌       | TCP      | I2CP server                         |
 | i2pd                    | i2pd              | 7650                | 7650           | ❌       | TCP      | I2P control                         |
-| immich                  | immich-server     | 2283                | 2283           | ✅       | TCP      | Photo management                    |
+| immich                  | immich-server     | 2283                | 2283           | ✅       | TCP      | Photo management, localhost-bound (no port in the Traefik variant) |
 | inbucket                | inbucket          | 8389                | 9000           | ✅       | TCP      | Email testing                       |
 | inbucket                | inbucket          | 8389                | 2500           | ❌       | TCP      | SMTP server                         |
 | inbucket                | inbucket          | 8389                | 1100           | ❌       | TCP      | POP3 server                         |
