@@ -46,7 +46,8 @@ services:
     group_add:
       # Local change: upstream adds the symbolic `video` group, which resolves
       # inside the container and may not match the host GID that owns /dev/kfd.
-      # Set VIDEO_GROUP_ID to the host GID: getent group video | cut -d: -f3
+      # Set VIDEO_GROUP_ID to the host GID if the container cannot open /dev/kfd:
+      #   getent group video | cut -d: -f3
       # The default 0 (root) is harmless when unset.
       - '${VIDEO_GROUP_ID:-0}'
     devices:

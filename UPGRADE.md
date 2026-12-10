@@ -19,13 +19,14 @@ VectorChord-only PostgreSQL image.
   `hwaccel.ml.yml` sets its own hardware-specific tag (`-armnn`, `-cuda`,
   `-rocm`, `-openvino`, `-rknn`; `openvino-wsl` uses `-openvino`). Before,
   `HWACCEL_ML` only added devices and always ran the CPU image.
-- **New ML backends:** `rocm` (AMD GPU, needs `VIDEO_GROUP_ID`) and `rknn`
+- **New ML backends:** `rocm` (AMD GPU) and `rknn`
   (Rockchip NPU). `openvino` and `openvino-wsl` no longer pass USB devices
   through, and `openvino-wsl` no longer mounts `/dev/dri`, matching upstream.
 - **ML model revision `v2`.** `MACHINE_LEARNING_MODEL_REVISION` defaults to
-  `v2`, upstream's default since `v3.4.0`, for lower memory usage and better
-  performance. The ML service downloads the `v2` exports into a `v2/`
-  subdirectory of the model cache on first use. Set it to `main` to keep the
+  `v2`, as upstream's Compose file does since `v3.4.0` (the application
+  default is still `main`), for lower memory usage and better performance. On
+  first use the ML service downloads the `v2` exports into a `v2/`
+  subdirectory of each model's cache directory. Set it to `main` to keep the
   old exports.
 - **No published port in the `traefik` variant.** With
   `COMPOSE_VARIANT=traefik` the server is reachable only through Traefik;
@@ -33,7 +34,8 @@ VectorChord-only PostgreSQL image.
   the `default` variant.
 - **Hardware transcoding in the `default` variant.** `HWACCEL_TRANSCODING`
   used to apply only with `COMPOSE_VARIANT=traefik`; it now applies in both
-  variants. `vaapi-wsl` also gains `/dev/dxg`.
+  variants, so a value that had no effect in the `default` variant now adds
+  its devices. `vaapi-wsl` also gains `/dev/dxg`.
 - **Default tag `v3`.** The server and ML images default to `v3` instead of
   `release`, so the coming v4 release is not pulled without notice.
 - **Image overrides.** Every image's repository and tag can be overridden:
@@ -45,23 +47,38 @@ VectorChord-only PostgreSQL image.
   change.
 - **Media mount path.** The upload volume is mounted at `/data` instead of
   `/usr/src/app/upload` (upstream v3 layout). The host-side `UPLOAD_LOCATION`
-  is unchanged, and Immich v3 still supports the old in-container path, so the
-  library does not move.
+  is unchanged and no files move. On the first start Immich detects the new
+  location and rewrites the file paths stored in the database from
+  `/usr/src/app/upload` to `/data` (logged as "performing an automatic
+  migration of file paths"). Detection is skipped when `IMMICH_MEDIA_LOCATION`
+  is set, and Immich keeps the old path when both `/data` and
+  `/usr/src/app/upload` exist in the container.
 - **Healthchecks** are enabled for `immich-server`, `immich-machine-learning`
   and `database`, as upstream does.
 
 ### Migration
 
-1. If `HWACCEL_ML` is set, nothing else is needed to get the matching ML
-   image. For `HWACCEL_ML=rocm`, also set `VIDEO_GROUP_ID` to the host `video`
-   group GID (`getent group video | cut -d: -f3`).
-2. With `COMPOSE_VARIANT=traefik`, anything that used the host port
+1. Back up the database before the first start: Immich rewrites the stored
+   file paths for the new `/data` mount.
+2. In `.env`, remove `IMMICH_MEDIA_LOCATION` if it is set to
+   `/usr/src/app/upload`. In a `docker-compose.override.yml`, move any mounts
+   under `/usr/src/app/upload/...` to `/data/...`.
+3. Check the hardware acceleration settings in `.env`:
+   - `HWACCEL_TRANSCODING` now takes effect in the `default` variant too.
+     Unset it if the host does not have that device or runtime, or the server
+     container fails to start.
+   - `HWACCEL_ML` now also selects the hardware-specific ML image, which is
+     much larger than the CPU image. Unset it if you do not use that backend.
+   - For `HWACCEL_ML=rocm`, set `VIDEO_GROUP_ID` to the host `video` group
+     GID (`getent group video | cut -d: -f3`) if the container cannot open
+     `/dev/kfd`.
+4. With `COMPOSE_VARIANT=traefik`, anything that used the host port
    (`127.0.0.1:2283` by default), such as a backup or sync script on the
    host, must go through the Traefik hostname instead, or switch to
    `COMPOSE_VARIANT=default`.
-3. If `.env` sets `IMMICH_VERSION=release`, change it to `v3` or a specific
+5. If `.env` sets `IMMICH_VERSION=release`, change it to `v3` or a specific
    `v3.x.y` release.
-4. Recreate the stack while Immich is idle (no upload or scan jobs running):
+6. Recreate the stack while Immich is idle (no upload or scan jobs running):
 
    ```shell
    cd immich
@@ -70,10 +87,12 @@ VectorChord-only PostgreSQL image.
    ```
 
    This replaces Redis with Valkey and remounts the media at `/data`. The
-   database keeps its data directory.
-5. Optional: after the ML service has downloaded the `v2` models, remove the
-   old model files from `MODEL_CACHE_LOCATION`, keeping the `v2/`
-   subdirectories.
+   database keeps its data directory. Check the server log for the file path
+   migration message.
+7. Optional: after the ML service has downloaded the `v2` models, remove the
+   old model files. In `MODEL_CACHE_LOCATION`, each model lives in
+   `<task>/<model>/`. Delete the files there, but keep the `v2/` subdirectory
+   and the other top-level directories.
 
 ## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
 
