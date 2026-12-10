@@ -25,6 +25,7 @@ Two changes in `traefik/config/dynamic/anubis.yml.dist`:
 - `anubis`
 - `forgejo` (any stack routed through the `anubis@file` middleware)
 - `gotosocial` (any stack routed through the `anubis@file` middleware)
+- `bookwyrm`, if you enabled its optional Anubis rules
 
 ### Explanation
 
@@ -38,16 +39,19 @@ Two changes in `traefik/config/dynamic/anubis.yml.dist`:
 - `ChatGPT-User`, `Perplexity-User` and `MistralAI-User` are allowed from their published ranges, only on Forgejo, only `GET`/`HEAD`, not for archives or account pages. `Claude-User` gets the collaboration pages only. These upstream files exist in Anubis v1.28.2; an older image that lacks them fails to start.
 - The `forgejo-challenge-deep-history-pages` and `forgejo-challenge-repo-web-ui` rules are gone: Anubis only accepts a solved challenge when the same rule matches both the page and the solve request, so they would answer 403 once host matching works.
 
-**Other fixes.** `obvious-exploit-paths` now denies paths such as `/.git/config` and `/cgi-bin/luci`. GoToSocial's federation and API endpoints are exempt from challenges.
+**Other fixes.** `obvious-exploit-paths` now denies paths such as `/.git/config` and `/cgi-bin/luci`. Probes whose name could be a Forgejo user or organisation (`solr`, `pma`, `phpmyadmin`, `vendor/phpunit` and the like) are no longer denied on the Forgejo host, so an owner with such a name keeps working. GoToSocial's federation and API endpoints, including the interaction approvals other servers fetch, are exempt from challenges. Writes inside a Forgejo repository and the few `GET` endpoints the page scripts call skip the challenge, so comment preview, star and watch keep working on the open pages.
+
+**BookWyrm.** The optional `bookwyrm-*` rules moved below the deny block, just above `cloudflare-workers`. `keep-internet-working` now sits near the top of the policy, so a BookWyrm block left right after it would precede every deny rule.
 
 **Optional.** `forgejo` has new `traefik_ratelimit` and `traefik_databases_ratelimit` variants. Nothing changes unless you select one.
 
 ### Migration
 
-1. Replace the rules in the live `anubis/config/policy.yml` with those of `policy.yml.dist`, keeping their order, and re-apply your own rules. Replace **every** `git\\.domain\\.tld` and `gts\\.domain\\.tld` with your hostnames: the Forgejo one appears in `forgejo-api` and again in `forgejo-assistants-scope`.
-2. In rules of your own that use `host` or `method`, switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`, guarding the latter with `"X-Forwarded-Method" in headers &&`. Match the host with the pattern from the header of `policy.yml.dist`, which accepts every spelling Traefik routes (upper case, ports, trailing dot). Such rules never matched before and will start matching.
-3. If scripts, runners or monitors download from the web `raw/` or `archive/` routes, move them to the API or list their addresses in `forgejo-trusted-automation`.
-4. Recreate the container with `docker compose up -d --force-recreate` in the anubis stack. A plain `up -d` keeps the old policy running.
+1. Upgrade the Anubis image to v1.27.0 or newer first (`IMAGE_TAG` in `anubis/.env`): older images lack files the new policy imports and fail to start, which breaks every host behind `anubis@file`.
+2. Replace the rules in the live `anubis/config/policy.yml` with those of `policy.yml.dist`, keeping their order, and re-apply your own rules. Replace **every** `git\\.domain\\.tld`, `gts\\.domain\\.tld` and, if you use the BookWyrm rules, `books\\.domain\\.tld` with your hostnames: the Forgejo one appears in `forgejo-api`, `forgejo-assistants-scope` and `exploit-paths-outside-forgejo`. If you had enabled the BookWyrm rules, uncomment them again where they now stand instead of carrying over the old block.
+3. In rules of your own that use `host` or `method`, switch to `headers["X-Forwarded-Host"]` / `headers["X-Forwarded-Method"]`, guarding the latter with `"X-Forwarded-Method" in headers &&`. Match the host with the pattern from the header of `policy.yml.dist`, which accepts every spelling Traefik routes (upper case, ports, trailing dot). Such rules never matched before and will start matching.
+4. If scripts, runners or monitors download from the web `raw/` or `archive/` routes, move them to the API or list their addresses in `forgejo-trusted-automation`.
+5. Recreate the container with `docker compose up -d --force-recreate` in the anubis stack. A plain `up -d` keeps the old policy running.
 
 ## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
 

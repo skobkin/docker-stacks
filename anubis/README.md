@@ -25,6 +25,8 @@ nano -w .env
 docker compose up -d
 ```
 
+The shipped policy needs Anubis v1.27.0 or newer (tested with v1.28.2); an older image lacks files it imports and fails to start.
+
 The default `.env` requires `PUBLIC_URL` (and `COOKIE_DOMAIN` + `REDIRECT_DOMAINS` for multi-subdomain deployments). See the "Required env vars" section below for the full list and the consequences of leaving them unset. After `docker compose up -d`, Anubis is reachable on the shared `traefik` network as `anubis:8923` and on `127.0.0.1:8923` on the host for direct verification and debugging.
 
 ## Required env vars
@@ -137,21 +139,21 @@ The goal of the Forgejo rules in `config/policy.yml.dist` is to keep aggressive 
 | `curl`, `python-requests`, `okhttp` and similar | allow | 403 | 403 | challenge | allow |
 | Unrecognised User-Agents, `Go-http-client`, Gatus | allow | 403 | 403 | allow | allow |
 
-Collaboration pages are the repository home, profiles, issues, pull requests (conversation and commit list), releases, release and tag feeds, wiki, plus the static assets and avatars they need. Git over HTTP (`info/refs`, `git-upload-pack`, `git-receive-pack`, LFS), release downloads and the package registry are not affected by the expensive-route rule.
+Collaboration pages are the repository home, profiles, issues, pull requests (conversation and commit list), releases, release and tag feeds, wiki, plus the static assets and avatars they need and the requests they send without loading a page (comment preview, star and watch, topics, the issue reference search, notification and stopwatch polling). Git over HTTP (`info/refs`, `git-upload-pack`, `git-receive-pack`, LFS), release downloads and the package registry are not affected by the expensive-route rule.
 
 Rules are first-match-wins, so the order is load-bearing:
 
 1. Good crawlers, then `robots.txt` and the other well-known routes.
 2. **Abusive networks and crawlers** (Alibaba and Huawei Cloud source ranges, Lyrenth, scanners, a short list of crawler tokens). These precede every other ALLOW, including the API.
 3. `forgejo-api`: `/api/` and the OAuth endpoints that clients call without a browser. Anonymous access stays possible. No credential is required, and an `Authorization` header earns no trust: Traefik does not pass it to Anubis. This rule also defines the `&forgejo-host` YAML anchor.
-4. The remaining known-bad denies.
+4. The remaining known-bad denies. Exploit paths whose name could also be a Forgejo user or organisation (`solr`, `cgi-bin`, `vendor/phpunit` and the like) are denied on every host but Forgejo; `.env`, `.git` and `_profiler` everywhere.
 5. User-directed AI assistants, then `ai-block-aggressive`.
-6. `gotosocial-activitypub-and-api`, then the `cloudflare-workers` deny, which sits below it so that federating servers running on Workers still get through.
-7. `forgejo-open-static` and `forgejo-open-collab`.
+6. `gotosocial-activitypub-and-api` and the optional `bookwyrm-*` rules, then the `cloudflare-workers` deny, which sits below them so that federating servers running on Workers still get through.
+7. `forgejo-open-static`, `forgejo-open-collab` and `forgejo-open-page-requests`. The last one covers writes inside a repository (except on the expensive routes) and a few `GET` endpoints the page scripts call.
 8. `forgejo-expensive-non-browsers`: anything still unmatched on a source, history, diff or archive route is denied unless its User-Agent looks like a browser.
 9. Gatus and `Go-http-client`, then the generic challenge rules and thresholds.
 
-Replace **every** `git\\.domain\\.tld` in the live policy: the anchor in `forgejo-api` and the second copy in `forgejo-assistants-scope`.
+Replace **every** `git\\.domain\\.tld` in the live policy: the anchor in `forgejo-api` and the copies in `forgejo-assistants-scope` and `exploit-paths-outside-forgejo`.
 
 ### AI assistants
 
@@ -183,12 +185,18 @@ This blocks tools that download raw files or archives over the **web** routes wi
 - `abusive-cloud-vendor-agents` does not match a bare `Huawei`, so that Huawei phones are not blocked. A Huawei Cloud client outside the listed ranges is only caught by name if it says `HuaweiCloud`.
 - Anubis refuses to build a challenge for some unusual `Host` spellings, such as a trailing dot or an explicit port, and answers 400 `Redirect domain not allowed`. Nothing is let through; a browser using such an address has to switch to the normal one.
 - Images embedded in a README or wiki are served from `raw/` and `media/`, so anonymous browsers see them as broken until they have solved a challenge, and `curl`-like clients cannot fetch them.
-- Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API, the GoToSocial federation and API paths, and the well-known routes. If a Worker on a Cloudflare-proxied site forwards visitors to a protected host, they are denied too: remove the `cloudflare-workers` rule or allow that case above it.
+- Requests sent by Cloudflare Workers (`CF-Worker` header) are denied everywhere except the Forgejo API, the GoToSocial federation and API paths, the BookWyrm federation paths and form posts when those optional rules are enabled, and the well-known routes. If a Worker on a Cloudflare-proxied site forwards visitors to a protected host, they are denied too: remove the `cloudflare-workers` rule or allow that case above it.
 - Assistant fetchers that send a plain browser User-Agent are treated as browsers.
+- Writes inside a repository (any method but `GET`/`HEAD`, outside the expensive routes) skip the challenge for every client not denied, so that comment preview, star and watch keep working for a signed-in user whose Anubis cookie has expired. Forgejo's own session and CSRF checks are the gate there; an anonymous write gets a redirect to the login page.
+- On the Forgejo host, exploit probes such as `/wp-admin/...` or `/cgi-bin/...` are not denied, because a user or organisation may have that name. They get the usual treatment for their path, usually a 404 from Forgejo.
 
 ### GoToSocial
 
-`gotosocial-activitypub-and-api` exempts the GoToSocial host's ActivityPub and Mastodon-API endpoints from all challenges, because federation senders use arbitrary HTTP-library User-Agents. It covers the Mastodon API, `/oauth/token` and `/oauth/revoke` (browser OAuth pages such as `/oauth/authorize` stay behind the normal challenge), actors with their inbox, outbox, collections, `main-key` and statuses, the shared inbox, nodeinfo, custom emoji and the media fileserver. Forgejo needs no equivalent: its ActivityPub surface is under `/api/` and its WebFinger under `/.well-known/`.
+`gotosocial-activitypub-and-api` exempts the GoToSocial host's ActivityPub and Mastodon-API endpoints from all challenges, because federation senders use arbitrary HTTP-library User-Agents. It covers the Mastodon API, `/oauth/token` and `/oauth/revoke` (browser OAuth pages such as `/oauth/authorize` stay behind the normal challenge), actors with their inbox, outbox, collections, `main-key` and statuses, the interaction approvals other servers fetch (`accepts`, `authorizations`, like, reply and announce requests), the shared inbox, nodeinfo, custom emoji and the media fileserver. Forgejo needs no equivalent: its ActivityPub surface is under `/api/` and its WebFinger under `/.well-known/`.
+
+### BookWyrm
+
+The optional `bookwyrm-*` rules, commented out in `policy.yml.dist`, do for BookWyrm what upstream's bundled Anubis does: they let ActivityPub requests (inbox delivery, and JSON fetches marked by their `Accept` header), RSS feeds, the web app manifest and form posts through without a challenge. They stay below the deny block, because any client can send that `Accept` header. See [`bookwyrm/README.md`](../bookwyrm/README.md) for enabling them.
 
 ## Client addresses and proxies
 
@@ -265,9 +273,9 @@ curl -I https://anubis.example.com/
 ./tests/run.sh
 ```
 
-Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, alternative `Host` spellings, anonymous API access, a complete OAuth code flow, assistants, abusive networks, forwarded headers, GoToSocial paths, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits, including that each concurrency cap is shared across `Host` spellings. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`). A request counts as allowed only if the backend gave its real answer for that endpoint, listed in `tests/test_policy.py`.
+Runs the shipped policy, Traefik middleware and Forgejo rate-limit labels against real Traefik, Anubis and Forgejo containers: rule order, client address handling and spoofing, alternative `Host` spellings, anonymous API access, a complete OAuth code flow, assistants, abusive networks, exploit paths, forwarded headers, GoToSocial and BookWyrm paths (the BookWyrm rules uncommented in a copy of the policy), the requests open Forgejo pages send, a scripted browser proof-of-work, a real `git clone` and `push`, and the limits, including that each concurrency cap is shared across `Host` spellings. Run it after editing the policy or upgrading Anubis (`TEST_ANUBIS_TAG=v1.x.y ./tests/run.sh`). A request counts as allowed only if the backend gave its real answer for that endpoint, listed in `tests/test_policy.py`.
 
-It needs Docker with Compose, publishes no ports and removes its containers and networks afterwards. While running, it mounts the Docker socket into a read-only socket proxy and creates networks in the documentation ranges `203.0.113.0/24` and `198.51.100.0/24`. It is not part of CI.
+It needs Docker with Compose, publishes no ports and removes its containers and networks afterwards. Do not run it on a host where a live Traefik reads Docker labels: the test Forgejo uses the real router names, and Traefik drops a router that is defined twice with different rules, which would take the live Forgejo offline for the run. The script stops if it finds another Traefik container; `ALLOW_OTHER_TRAEFIK=1` skips that check for a Traefik whose provider constraints ignore the test containers. While running, it mounts the Docker socket into a read-only socket proxy and creates networks in the documentation ranges `203.0.113.0/24` and `198.51.100.0/24`. It is not part of CI.
 
 ## Using the `traefik_exposed` variant (cross-origin / separate-host)
 
