@@ -27,6 +27,10 @@ VectorChord-only PostgreSQL image.
   performance. The ML service downloads the `v2` exports into a `v2/`
   subdirectory of the model cache on first use. Set it to `main` to keep the
   old exports.
+- **No published port in the `traefik` variant.** With
+  `COMPOSE_VARIANT=traefik` the server is reachable only through Traefik;
+  `BIND_ADDRESS:BIND_PORT` (default `127.0.0.1:2283`) is published only in
+  the `default` variant.
 - **Hardware transcoding in the `default` variant.** `HWACCEL_TRANSCODING`
   used to apply only with `COMPOSE_VARIANT=traefik`; it now applies in both
   variants. `vaapi-wsl` also gains `/dev/dxg`.
@@ -36,6 +40,9 @@ VectorChord-only PostgreSQL image.
   `IMAGE_REPOSITORY`, `ML_IMAGE_REPOSITORY`, `REDIS_IMAGE_REPOSITORY`,
   `REDIS_IMAGE_TAG`, `DB_IMAGE_REPOSITORY` and `DB_IMAGE_TAG`. `IMMICH_VERSION`
   stays the shared tag for the server and ML images.
+- **PostgreSQL image digest** moves to the current build of the same
+  `14-vectorchord0.4.3` tag; the PostgreSQL and VectorChord versions do not
+  change.
 - **Media mount path.** The upload volume is mounted at `/data` instead of
   `/usr/src/app/upload` (upstream v3 layout). The host-side `UPLOAD_LOCATION`
   is unchanged, and Immich v3 still supports the old in-container path, so the
@@ -48,9 +55,13 @@ VectorChord-only PostgreSQL image.
 1. If `HWACCEL_ML` is set, nothing else is needed to get the matching ML
    image. For `HWACCEL_ML=rocm`, also set `VIDEO_GROUP_ID` to the host `video`
    group GID (`getent group video | cut -d: -f3`).
-2. If `.env` sets `IMMICH_VERSION=release`, change it to `v3` or a specific
+2. With `COMPOSE_VARIANT=traefik`, anything that used the host port
+   (`127.0.0.1:2283` by default), such as a backup or sync script on the
+   host, must go through the Traefik hostname instead, or switch to
+   `COMPOSE_VARIANT=default`.
+3. If `.env` sets `IMMICH_VERSION=release`, change it to `v3` or a specific
    `v3.x.y` release.
-3. Recreate the stack while Immich is idle (no upload or scan jobs running):
+4. Recreate the stack while Immich is idle (no upload or scan jobs running):
 
    ```shell
    cd immich
@@ -60,7 +71,7 @@ VectorChord-only PostgreSQL image.
 
    This replaces Redis with Valkey and remounts the media at `/data`. The
    database keeps its data directory.
-4. Optional: after the ML service has downloaded the `v2` models, remove the
+5. Optional: after the ML service has downloaded the `v2` models, remove the
    old model files from `MODEL_CACHE_LOCATION`, keeping the `v2/`
    subdirectories.
 
