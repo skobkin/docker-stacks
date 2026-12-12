@@ -44,7 +44,7 @@ The bot can serve a web admin UI next to the Telegram `/admin` menu. Admins sign
    - `default-access@file,public-auth-access@file`: the same, plus Authelia forward auth. It needs the [authelia](../authelia/README.md) stack and `traefik/config/dynamic/public-access.yml`.
 
    The UI has its own sign-in, sessions and CSRF checks, so Authelia is an extra layer, not a requirement. The sign-in callback is opened by the admin's browser, so no forward-auth exception is needed.
-4. In @BotFather, open the bot's Login Widget settings and add two Allowed URLs: `https://<TRAEFIK_HOST>` and `https://<TRAEFIK_HOST>/auth/callback`. Copy the Client Secret shown there.
+4. In @BotFather, open the bot's Login Widget settings and add `https://<TRAEFIK_HOST>/auth/callback` to Redirect URIs; it must match exactly. Trusted Origins can stay empty, as the bot exchanges the sign-in code from the server. Keep the signing algorithm at its default, `RS256`: the bot refuses ID tokens signed with any other. Copy the Client Secret shown there.
 5. Set `WEB__ENABLED=true`, `WEB__PUBLIC_URL=https://<TRAEFIK_HOST>` and `WEB__OIDC__CLIENT_SECRET`. With the UI enabled, the bot refuses to start when the URL or the secret is missing.
 6. Set `WEB__TRUSTED_PROXIES` to the `traefik` network subnet (comma-separated if there are several) so failed sign-ins are rate limited per client and not shared by everyone behind Traefik:
 
