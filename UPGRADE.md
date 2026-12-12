@@ -1,3 +1,25 @@
+## 2026-12-12 - telegram-llm-bot 0.35.0: non-root container, runtime settings moved to the database
+
+### Affected stacks
+
+- `telegram-llm-bot`
+
+### Explanation
+
+Bot 0.35.0 runs as uid/gid `10001` instead of root. A data directory written by an older image is owned by root, so the bot stops at boot with `persistent store is not writable`. The stack follows `latest` by default, so watchtower or a plain `docker compose pull` brings in 0.35.0 and the bot fails at boot until the data directory is handed over. The stack now sets `user: "${PUID:-10001}:${PGID:-10001}"` and `stop_grace_period: 30s`.
+
+Most runtime settings moved from environment variables to the bot's database and the admin menu. On the first 0.35.0 start the database migration imports the current values of these variables once, then ignores them and warns about each one still set: `LLM__FEATURES__*__MODEL`, `LLM__TOOL_LOOP_MAX_ITERATIONS`, `LLM__UNCOMPRESSED_HISTORY_LIMIT`, `LLM__HISTORY_SUMMARY_THRESHOLD`, `BOT__PROCESSING_TIMEOUT`, `LLM__IMAGE_RECOGNITION_ENABLED`, `LLM__IMAGE_RECOGNITION__RECOGNIZER`, `SEARCH__BACKEND`, `SEARCH__CHAIN` and the other variables listed in the upstream [UPGRADE.md](https://git.skobk.in/skobkin/telegram-ollama-reply-bot/src/branch/main/UPGRADE.md). `LOG__LEVEL` is imported the same way but is not named in that warning. They were removed from `.env.dist`. A missing chat model no longer stops the boot; the bot waits until one is selected.
+
+New optional `traefik`, `traefik_ai_tools`, `traefik_proxy` and `traefik_ai_tools_proxy` variants serve the new web admin UI and health check through Traefik. The existing variants are unchanged.
+
+### Migration
+
+1. Keep the retired variables in `telegram-llm-bot/.env` for the first 0.35.0 start, so that the migration imports their values.
+2. Stop the bot and hand the data directory to the new user: `sudo chown -R 10001:10001 telegram-llm-bot/data` (or your `HOST_DATA_DIR`). To keep running as root instead, set `PUID=0` and `PGID=0` in `.env`.
+3. If you pinned an older `IMAGE_TAG` in `.env`, set it to `latest` or `0.35.0`. Start the bot with `docker compose pull && docker compose up -d` and check the log.
+4. Make sure `BOT__ADMIN_IDS` is set and check 🌍 Global settings in `/admin`. Then remove the variables named in the startup warning, and `LOG__LEVEL`, from `.env`.
+5. Optional: to use the web admin UI, follow the "Web admin UI via Traefik" section of [`telegram-llm-bot/README.md`](./telegram-llm-bot/README.md).
+
 ## 2026-11-27 - magnetico-web 0.8.0 Go rewrite; magneticod replaced by magnetico-web-crawler
 
 ### Affected stacks

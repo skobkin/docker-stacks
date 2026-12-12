@@ -7,11 +7,15 @@ services:
       service: "${COMPOSE_VARIANT:-default}"
     image: "skobkin/telegram-llm-bot:${IMAGE_TAG:-latest}"
     container_name: telegram-llm-bot
+    # The image runs as 10001:10001 since 0.35.0; HOST_DATA_DIR must be writable by this user.
+    user: "${PUID:-10001}:${PGID:-10001}"
     # persistent volume needed since 0.20.0
     volumes:
       - "${HOST_DATA_DIR:-./data}:/data"
     env_file: .env
     restart: unless-stopped
+    # Lets the bot flush statistics and close the store after the 10 s handler shutdown deadline.
+    stop_grace_period: 30s
     logging:
       driver: "json-file"
       options:
@@ -24,3 +28,6 @@ networks:
   proxy:
     external: true
     name: "${PROXY_NETWORK:-proxy}"
+  traefik:
+    external: true
+    name: "${TRAEFIK_NETWORK:-traefik}"

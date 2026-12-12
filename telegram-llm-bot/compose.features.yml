@@ -13,3 +13,82 @@ services:
     networks:
       - ai-tools
       - proxy
+
+  # Traefik variants serve the bot's HTTP listener (health check and the optional web admin UI).
+  # They set HTTP__LISTEN_ADDR themselves; no host port is published.
+  traefik:
+    environment:
+      HTTP__LISTEN_ADDR: ":8080"
+    healthcheck:
+      test: ["CMD", "/app/app", "health", "bot"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    networks:
+      - default
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
+      traefik.http.routers.telegram-llm-bot.rule: "Host(`${TRAEFIK_HOST}`)"
+      traefik.http.routers.telegram-llm-bot.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.telegram-llm-bot.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.services.telegram-llm-bot.loadbalancer.server.port: "8080"
+
+  traefik_ai_tools:
+    environment:
+      HTTP__LISTEN_ADDR: ":8080"
+    healthcheck:
+      test: ["CMD", "/app/app", "health", "bot"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    networks:
+      - ai-tools
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
+      traefik.http.routers.telegram-llm-bot.rule: "Host(`${TRAEFIK_HOST}`)"
+      traefik.http.routers.telegram-llm-bot.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.telegram-llm-bot.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.services.telegram-llm-bot.loadbalancer.server.port: "8080"
+
+  traefik_proxy:
+    environment:
+      HTTP__LISTEN_ADDR: ":8080"
+    healthcheck:
+      test: ["CMD", "/app/app", "health", "bot"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    networks:
+      - proxy
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
+      traefik.http.routers.telegram-llm-bot.rule: "Host(`${TRAEFIK_HOST}`)"
+      traefik.http.routers.telegram-llm-bot.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.telegram-llm-bot.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.services.telegram-llm-bot.loadbalancer.server.port: "8080"
+
+  traefik_ai_tools_proxy:
+    environment:
+      HTTP__LISTEN_ADDR: ":8080"
+    healthcheck:
+      test: ["CMD", "/app/app", "health", "bot"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    networks:
+      - ai-tools
+      - proxy
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
+      traefik.http.routers.telegram-llm-bot.rule: "Host(`${TRAEFIK_HOST}`)"
+      traefik.http.routers.telegram-llm-bot.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.telegram-llm-bot.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.services.telegram-llm-bot.loadbalancer.server.port: "8080"
