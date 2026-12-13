@@ -6,6 +6,7 @@ Keep this file repo-specific. Use general Docker/Compose best practices from nor
 
 - Verify image tags, env var names, and app configuration against official docs, releases, or source. Do not guess versions or variable names.
 - Prefer explicit stable image tags over `latest`. For mission-critical stacks such as `forgejo`, use a major-version tag when the image follows SemVer (for example `:12`) so `watchtower` can still apply compatible updates without pulling unexpected breaking changes.
+- Make every service image overridable, with the repository and tag set separately: `image: "${IMAGE_REPO:-<registry/repo>}:${IMAGE_TAG:-<tag>}"`. Secondary services in a stack use a service prefix (`DB_IMAGE_REPO`, `REDIS_IMAGE_TAG`). Stacks that already use `IMAGE_REPOSITORY` keep it. When renaming an image variable, keep the old name as a nested fallback (`${IMAGE_TAG:-${IMAGE_VERSION:-latest}}`) so existing `.env` files keep working. Pull LinuxServer images from GHCR (`ghcr.io/linuxserver/<image>`) by default.
 - Use standard local directories when applicable: `./data`, `./config`, `./logs`, `./nginx`.
 - Prefer generic variable names such as `IMAGE_TAG`, `HOST_DATA_DIR`, or `BIND_PORT` unless multiple services in the same stack need disambiguation.
 - Parameterize host paths and ports in compose files and provide sane defaults with `${VAR:-default}`.
