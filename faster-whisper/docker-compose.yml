@@ -3,7 +3,7 @@
 
 services:
   faster-whisper:
-    image: "${IMAGE_REPO:-linuxserver/faster-whisper}:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REPO:-ghcr.io/linuxserver/faster-whisper}:${IMAGE_TAG:-latest}"
     container_name: 'faster-whisper'
     volumes:
       - "${HOST_DATA_DIR:-./data}:/config"
