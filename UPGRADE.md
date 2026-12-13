@@ -1,3 +1,18 @@
+## 2026-12-13 - mastodon-fe-gts stack removed
+
+### Affected stacks
+
+- `mastodon-fe-gts` (removed)
+
+### Explanation
+
+The Masto-FE GTS stack (`skobkin/masto-fe-gts-forced-instance`) is no longer maintained in this repository and has been removed.
+
+### Migration
+
+1. Stop and remove the container: `docker compose down` in `mastodon-fe-gts/`.
+2. Delete the `mastodon-fe-gts/` directory with its `.env` and `config/config.js`. If a reverse proxy routed to port `8398`, remove that route.
+
 ## 2026-12-12 - telegram-llm-bot 0.35.0: non-root container, runtime settings moved to the database
 
 ### Affected stacks
