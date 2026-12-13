@@ -2,7 +2,7 @@
 
 services:
   woodpecker-agent:
-    image: 'woodpeckerci/woodpecker-agent:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-woodpeckerci/woodpecker-agent}:${IMAGE_TAG:-latest}'
     container_name: woodpecker-agent
     volumes:
       # Persist agent config (agent.conf with the registered agent ID)

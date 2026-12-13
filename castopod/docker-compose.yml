@@ -4,7 +4,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     # Min version is 1.15.0
-    image: 'castopod/castopod:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-castopod/castopod}:${IMAGE_TAG:-latest}'
     container_name: 'castopod'
     volumes:
       - '${MEDIA_PATH:-./media}:/app/public/media'
@@ -32,7 +32,7 @@ services:
         max-file: '${LOG_MAX_FILE:-5}'
 
   redis:
-    image: 'redis:7.2-alpine'
+    image: '${REDIS_IMAGE_REPO:-redis}:${REDIS_IMAGE_TAG:-7.2-alpine}'
     container_name: 'castopod-redis'
     command: '--requirepass ${CP_REDIS_PASSWORD}'
     volumes:

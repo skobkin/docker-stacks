@@ -6,7 +6,7 @@ services:
       service: "${COMPOSE_VARIANT:-default}"
     # https://hub.docker.com/r/matrixdotorg/synapse
     # https://github.com/matrix-org/synapse/tree/master/docker
-    image: "matrixdotorg/synapse:${IMAGE_VERSION:-latest}"
+    image: "${IMAGE_REPO:-matrixdotorg/synapse}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}"
     container_name: synapse
     hostname: synapse
     extra_hosts:

@@ -7,7 +7,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: purplei2p/i2pd
+    image: "${IMAGE_REPO:-purplei2p/i2pd}:${IMAGE_TAG:-latest}"
     container_name: i2pd
     volumes:
       #- "./config:/config"

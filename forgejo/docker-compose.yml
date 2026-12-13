@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'codeberg.org/forgejo/forgejo:${IMAGE_TAG:-1.21}'
+    image: '${IMAGE_REPO:-codeberg.org/forgejo/forgejo}:${IMAGE_TAG:-1.21}'
     container_name: forgejo
     restart: unless-stopped
     ports:

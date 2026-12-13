@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "git.b4mad.industries/agentic-forges/forgejo-mcp:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REPO:-git.b4mad.industries/agentic-forges/forgejo-mcp}:${IMAGE_TAG:-latest}"
     container_name: mcp-forgejo
     command:
       - "--transport"

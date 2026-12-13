@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'skobkin/ip-detect:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-skobkin/ip-detect}:${IMAGE_TAG:-latest}'
     container_name: 'ip-detect'
     hostname: 'ip-detect'
     ports:

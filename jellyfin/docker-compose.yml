@@ -7,7 +7,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "${DOCKER_IMAGE:-jellyfin/jellyfin}:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REPO:-${DOCKER_IMAGE:-jellyfin/jellyfin}}:${IMAGE_TAG:-latest}"
     container_name: jellyfin
     # The official image does not honor LinuxServer-style PUID/PGID.
     # Use Compose `user:` to remap to the host user that owns the media

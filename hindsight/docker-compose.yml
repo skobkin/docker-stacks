@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "ghcr.io/vectorize-io/hindsight:${IMAGE_TAG:-0.9}"
+    image: "${IMAGE_REPO:-ghcr.io/vectorize-io/hindsight}:${IMAGE_TAG:-0.9}"
     container_name: hindsight
     ports:
       - "${API_BIND_ADDR:-127.0.0.1}:${API_BIND_PORT:-8419}:8888/tcp"

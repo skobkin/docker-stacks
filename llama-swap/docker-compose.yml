@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "ghcr.io/mostlygeek/llama-swap:${IMAGE_TAG:-vulkan}"
+    image: "${IMAGE_REPO:-ghcr.io/mostlygeek/llama-swap}:${IMAGE_TAG:-vulkan}"
     container_name: llama-swap
     env_file: .env
     command:

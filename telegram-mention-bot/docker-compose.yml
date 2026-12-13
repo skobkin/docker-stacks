@@ -2,7 +2,7 @@
 
 services:
   telegram-mention-bot:
-    image: "skobkin/telegram-group-mention-bot:${IMAGE_VERSION:-latest}"
+    image: "${IMAGE_REPO:-skobkin/telegram-group-mention-bot}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}"
     container_name: telegram-mention-bot
     volumes:
       - "${HOST_DATA_DIR:-./data}:/data"

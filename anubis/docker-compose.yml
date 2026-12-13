@@ -7,7 +7,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-traefik}"
-    image: "ghcr.io/techarohq/anubis:${IMAGE_TAG}"
+    image: "${IMAGE_REPO:-ghcr.io/techarohq/anubis}:${IMAGE_TAG}"
     container_name: anubis
     hostname: anubis
     env_file: .env

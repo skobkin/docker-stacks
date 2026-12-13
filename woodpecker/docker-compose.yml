@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'woodpeckerci/woodpecker-server:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-woodpeckerci/woodpecker-server}:${IMAGE_TAG:-latest}'
     container_name: woodpecker-server
     hostname: woodpecker-server
     volumes:

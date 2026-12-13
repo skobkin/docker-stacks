@@ -14,7 +14,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     container_name: immich_server
-    image: 'ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}'
+    image: '${IMAGE_REPO:-ghcr.io/immich-app/immich-server}:${IMMICH_VERSION:-release}'
     volumes:
       # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
       - '${UPLOAD_LOCATION:-./upload}:/usr/src/app/upload'
@@ -38,8 +38,8 @@ services:
   immich-machine-learning:
     container_name: immich_machine_learning
     # For hardware acceleration, add one of -[armnn, cuda, openvino] to the image tag.
-    # Example tag: ${IMMICH_VERSION:-release}-cuda
-    image: 'ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}'
+    # Example: ML_IMAGE_TAG=release-cuda in .env.
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-release}}'
     extends: # uncomment this section for hardware acceleration - see https://immich.app/docs/features/ml-hardware-acceleration
       file: 'hwaccel.ml.yml'
       service: '${HWACCEL_ML:-cpu}' # set to one of [armnn, cuda, openvino, openvino-wsl] for accelerated inference - use the `-wsl` version for WSL2 where applicable
@@ -58,7 +58,7 @@ services:
 
   redis:
     container_name: immich_redis
-    image: 'docker.io/redis:6.2-alpine@sha256:2ba50e1ac3a0ea17b736ce9db2b0a9f6f8b85d4c27d5f5accc6a416d8f42c6d5'
+    image: '${REDIS_IMAGE_REPO:-docker.io/redis}:${REDIS_IMAGE_TAG:-6.2-alpine@sha256:2ba50e1ac3a0ea17b736ce9db2b0a9f6f8b85d4c27d5f5accc6a416d8f42c6d5}'
     healthcheck:
       test: redis-cli ping || exit 1
     restart: unless-stopped
@@ -70,7 +70,7 @@ services:
 
   database:
     container_name: immich_postgres
-    image: 'ghcr.io/immich-app/postgres:14-vectorchord0.4.3@sha256:da52bbead5d818adaa8077c8dcdaad0aaf93038c31ad8348b51f9f0ec1310a4d'
+    image: '${DB_IMAGE_REPO:-ghcr.io/immich-app/postgres}:${DB_IMAGE_TAG:-14-vectorchord0.4.3@sha256:da52bbead5d818adaa8077c8dcdaad0aaf93038c31ad8348b51f9f0ec1310a4d}'
     extends:
       file: 'share_db.yaml'
       service: '${DB_MODE:-internal}' # set to one of [shared, internal]

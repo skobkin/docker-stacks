@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'antoniomika/sish:${IMAGE_VERSION:-latest}'
+    image: '${IMAGE_REPO:-antoniomika/sish}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}'
     container_name: sish
     volumes:
       - '${PUBKEYS_PATH:-./pubkeys}:/pubkeys'

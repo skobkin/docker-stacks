@@ -5,7 +5,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     # https://hub.docker.com/r/miroslavsckaya/tg-rss-bot
-    image: 'miroslavsckaya/tg-rss-bot:${IMAGE_VERSION:-latest}'
+    image: '${IMAGE_REPO:-miroslavsckaya/tg-rss-bot}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}'
     env_file: .env
     restart: unless-stopped
     extra_hosts:
@@ -22,7 +22,7 @@ services:
 
   scheduler:
     # https://hub.docker.com/r/mcuadros/ofelia
-    image: mcuadros/ofelia:latest
+    image: "${SCHEDULER_IMAGE_REPO:-mcuadros/ofelia}:${SCHEDULER_IMAGE_TAG:-latest}"
     restart: unless-stopped
     depends_on:
       - app

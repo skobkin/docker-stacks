@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "nousresearch/hermes-agent:${IMAGE_TAG:-main}"
+    image: "${IMAGE_REPO:-nousresearch/hermes-agent}:${IMAGE_TAG:-main}"
     container_name: hermes
     command: gateway run
     ports:

@@ -9,7 +9,7 @@ services:
       service: "${COMPOSE_VARIANT:-default}"
     container_name: invokeai
     # Use main-rocm for AMD GPUs, main-cuda for NVIDIA GPUs
-    image: 'ghcr.io/invoke-ai/invokeai:${IMAGE_TAG:-main-rocm}'
+    image: '${IMAGE_REPO:-ghcr.io/invoke-ai/invokeai}:${IMAGE_TAG:-main-rocm}'
     ports:
       - '${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-9090}:9090'
     volumes:

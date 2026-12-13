@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'miniflux/miniflux:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-miniflux/miniflux}:${IMAGE_TAG:-latest}'
     container_name: 'miniflux'
     hostname: 'miniflux'
     extra_hosts:

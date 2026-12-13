@@ -4,7 +4,7 @@
 
 services:
   ntfy:
-    image: "binwiederhier/ntfy:${IMAGE_TAG:-v2}"
+    image: "${IMAGE_REPO:-binwiederhier/ntfy}:${IMAGE_TAG:-v2}"
     container_name: ntfy
     extends:
       file: ./compose.features.yml

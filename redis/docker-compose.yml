@@ -2,7 +2,7 @@
 services:
   redis:
     # https://hub.docker.com/_/redis
-    image: redis:alpine
+    image: "${IMAGE_REPO:-redis}:${IMAGE_TAG:-alpine}"
     container_name: redis
     command: "redis-server --save ${PERSISTENCE_PERIOD_SEC:-60} ${PERSISTENCE_MIN_OPS:-1} --loglevel ${LOG_LEVEL:-warning}"
     volumes:

@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'ghcr.io/open-webui/open-webui:${UI_IMAGE_TAG:-main}'
+    image: '${IMAGE_REPO:-ghcr.io/open-webui/open-webui}:${IMAGE_TAG:-${UI_IMAGE_TAG:-main}}'
     container_name: open-webui
     volumes:
       - '${HOST_UI_DATA_DIR:-./data/open-webui}:/app/backend/data'

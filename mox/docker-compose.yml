@@ -8,7 +8,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'r.xmox.nl/mox:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-r.xmox.nl/mox}:${IMAGE_TAG:-latest}'
     container_name: 'mox'
     hostname: 'mox'
     env_file: '.env'

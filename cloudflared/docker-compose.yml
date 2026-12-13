@@ -1,7 +1,7 @@
 # https://hub.docker.com/r/cloudflare/cloudflared
 services:
   cloudflared:
-    image: "cloudflare/cloudflared:${IMAGE_VERSION:-latest}"
+    image: "${IMAGE_REPO:-cloudflare/cloudflared}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}"
     container_name: cloudflared
     command:
       - 'tunnel'

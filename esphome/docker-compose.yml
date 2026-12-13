@@ -6,7 +6,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     container_name: esphome
-    image: 'ghcr.io/esphome/esphome:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-ghcr.io/esphome/esphome}:${IMAGE_TAG:-latest}'
     volumes:
       - '${HOST_CONFIG_DIR:-./config}:/config'
       - '/etc/localtime:/etc/localtime:ro'

@@ -5,7 +5,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     # https://hub.docker.com/r/johnktims/folding-at-home
-    image: johnktims/folding-at-home:latest
+    image: "${IMAGE_REPO:-johnktims/folding-at-home}:${IMAGE_TAG:-latest}"
     container_name: folding-at-home
     ports:
       - "${HTTP_BIND_ADDR:-127.0.0.1}:${HTTP_BIND_PORT:-7396}:7396/tcp"

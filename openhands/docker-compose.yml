@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'docker.all-hands.dev/all-hands-ai/openhands:${IMAGE_TAG:-0.53}'
+    image: '${IMAGE_REPO:-docker.all-hands.dev/all-hands-ai/openhands}:${IMAGE_TAG:-0.53}'
     container_name: openhands-app
     volumes:
       - '/var/run/docker.sock:/var/run/docker.sock'

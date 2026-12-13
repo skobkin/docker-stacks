@@ -1,6 +1,6 @@
 services:
   transmission:
-    image: 'lscr.io/linuxserver/transmission:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-lscr.io/linuxserver/transmission}:${IMAGE_TAG:-latest}'
     container_name: 'transmission'
     environment:
       - 'PUID=${USER_ID:-1000}'

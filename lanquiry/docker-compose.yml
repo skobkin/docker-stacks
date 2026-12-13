@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'skobkin/lanquiry:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-skobkin/lanquiry}:${IMAGE_TAG:-latest}'
     container_name: 'lanquiry'
     hostname: 'lanquiry'
     volumes:

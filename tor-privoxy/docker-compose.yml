@@ -2,7 +2,7 @@ services:
   tor-privoxy:
     # https://hub.docker.com/r/dperson/torproxy
     # Temporary using my own image with obfs4 support until it hits upstream
-    image: registry.gitlab.com/skobkin/torproxy-obfs4
+    image: "${IMAGE_REPO:-registry.gitlab.com/skobkin/torproxy-obfs4}:${IMAGE_TAG:-latest}"
     container_name: tor-privoxy
     ports:
       - "${TOR_HOST_ADDR:-127.0.0.1}:${TOR_HOST_HTTP_PORT:-8118}:8118/tcp"

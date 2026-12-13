@@ -11,7 +11,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "codeberg.org/forgejo/forgejo:${IMAGE_TAG:-1.21}"
+    image: "${IMAGE_REPO:-codeberg.org/forgejo/forgejo}:${IMAGE_TAG:-1.21}"
     container_name: forgejo
     depends_on:
       - db
@@ -33,7 +33,7 @@ services:
       - "FORGEJO__database__PASSWD=${DB_PASSWD:-forgejo}"
 
   db:
-    image: postgres:13
+    image: "${DB_IMAGE_REPO:-postgres}:${DB_IMAGE_TAG:-13}"
     restart: unless-stopped
     environment:
       - "POSTGRES_USER=${DB_USER:-forgejo}"

@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "docker.io/metacubex/mihomo:${IMAGE_TAG:-Alpha}"
+    image: "${IMAGE_REPO:-docker.io/metacubex/mihomo}:${IMAGE_TAG:-Alpha}"
     container_name: mihomo
     hostname: mihomo
     ports:

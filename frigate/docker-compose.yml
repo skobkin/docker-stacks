@@ -9,7 +9,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: '${COMPOSE_VARIANT:-default}'
-    image: 'ghcr.io/blakeblackshear/frigate:${IMAGE_TAG:-stable-rocm}'
+    image: '${IMAGE_REPO:-ghcr.io/blakeblackshear/frigate}:${IMAGE_TAG:-stable-rocm}'
     container_name: 'frigate'
     shm_size: '${SHM_SIZE:-512mb}'
     volumes:

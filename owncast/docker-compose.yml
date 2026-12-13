@@ -7,7 +7,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: gabekangas/owncast
+    image: "${IMAGE_REPO:-gabekangas/owncast}:${IMAGE_TAG:-latest}"
     container_name: owncast
     ports:
       - "127.0.0.1:${EXT_HTTP_PORT}:8080/tcp"

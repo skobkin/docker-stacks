@@ -4,7 +4,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'fireflyiii/core:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-fireflyiii/core}:${IMAGE_TAG:-latest}'
     hostname: app
     container_name: firefly_iii_core
     restart: always
@@ -19,7 +19,7 @@ services:
       - db
 
   db:
-    image: mariadb:lts
+    image: "${DB_IMAGE_REPO:-mariadb}:${DB_IMAGE_TAG:-lts}"
     hostname: db
     container_name: firefly_iii_db
     restart: always
@@ -39,7 +39,7 @@ services:
     # To make this work, set STATIC_CRON_TOKEN in your .env file or as an environment variable and replace REPLACEME below
     # The STATIC_CRON_TOKEN must be *exactly* 32 characters long
     #
-    image: alpine
+    image: "${CRON_IMAGE_REPO:-alpine}:${CRON_IMAGE_TAG:-latest}"
     restart: always
     container_name: firefly_iii_cron
     env_file: .env

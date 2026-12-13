@@ -5,7 +5,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     # https://hub.docker.com/r/portainer/portainer
-    image: portainer/portainer
+    image: "${IMAGE_REPO:-portainer/portainer}:${IMAGE_TAG:-latest}"
     container_name: portainer
     ports:
       - "${HTTP_BIND_ADDR:-127.0.0.1}:${HTTP_BIND_PORT:-9000}:9000/tcp"

@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-traefik}"
-    image: 'ghcr.io/econumo/econumo:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-ghcr.io/econumo/econumo}:${IMAGE_TAG:-latest}'
     container_name: 'econumo'
     hostname: 'econumo'
     env_file: '.env'

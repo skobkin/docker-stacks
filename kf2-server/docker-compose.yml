@@ -1,7 +1,7 @@
 
 services:
   kf2-server:
-    image: jeeaaasustest/killingfloor2-srv
+    image: "${IMAGE_REPO:-jeeaaasustest/killingfloor2-srv}:${IMAGE_TAG:-latest}"
     container_name: kf2-server
     ports:
       - "8080:8080/tcp"

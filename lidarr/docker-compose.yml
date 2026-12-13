@@ -5,7 +5,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     # https://hub.docker.com/r/linuxserver/lidarr
-    image: linuxserver/lidarr:latest
+    image: "${IMAGE_REPO:-linuxserver/lidarr}:${IMAGE_TAG:-latest}"
     container_name: lidarr
     #network_mode: "host"
     ports:

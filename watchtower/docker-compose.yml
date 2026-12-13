@@ -3,7 +3,7 @@
 services:
   watchtower:
     # https://github.com/nicholas-fedor/watchtower
-    image: nickfedor/watchtower:latest
+    image: "${IMAGE_REPO:-nickfedor/watchtower}:${IMAGE_TAG:-latest}"
     container_name: watchtower
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"

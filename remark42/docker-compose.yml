@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'ghcr.io/umputun/remark42:${IMAGE_TAG:-v1.15.0}'
+    image: '${IMAGE_REPO:-ghcr.io/umputun/remark42}:${IMAGE_TAG:-v1.15.0}'
     container_name: 'remark42'
     hostname: 'remark42'
     restart: unless-stopped

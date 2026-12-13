@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "skobkin/minimax-openai-image-proxy:${IMAGE_TAG:-0.1}"
+    image: "${IMAGE_REPO:-skobkin/minimax-openai-image-proxy}:${IMAGE_TAG:-0.1}"
     container_name: minimax-openai-image-proxy
     hostname: minimax-openai-image-proxy
     ports:

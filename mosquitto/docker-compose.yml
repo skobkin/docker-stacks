@@ -1,6 +1,6 @@
 services:
   mosquitto:
-    image: "iegomez/mosquitto-go-auth:${IMAGE_VERSION:-latest}"
+    image: "${IMAGE_REPO:-iegomez/mosquitto-go-auth}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}"
     container_name: mosquitto
     hostname: mosquitto
     volumes:

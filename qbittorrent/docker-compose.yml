@@ -4,7 +4,7 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     # https://hub.docker.com/r/linuxserver/qbittorrent
-    image: linuxserver/qbittorrent:latest
+    image: "${IMAGE_REPO:-linuxserver/qbittorrent}:${IMAGE_TAG:-latest}"
     container_name: qbittorrent
     network_mode: host
     ports:

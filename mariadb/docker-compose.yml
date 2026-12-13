@@ -1,6 +1,6 @@
 services:
   mariadb:
-    image: "mariadb:${IMAGE_TAG:-lts}"
+    image: "${IMAGE_REPO:-mariadb}:${IMAGE_TAG:-lts}"
     container_name: mariadb
     hostname: mariadb
     env_file: .env

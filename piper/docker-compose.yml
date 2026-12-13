@@ -3,7 +3,7 @@
 
 services:
   piper:
-    image: 'linuxserver/piper:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-linuxserver/piper}:${IMAGE_TAG:-latest}'
     container_name: 'piper'
     volumes:
       - '${HOST_DATA_DIR:-./data}:/config'

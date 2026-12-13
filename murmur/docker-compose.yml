@@ -1,6 +1,6 @@
 services:
   murmur:
-    image: 'skobkin/murmur:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-skobkin/murmur}:${IMAGE_TAG:-latest}'
     container_name: murmur
     ports:
       - "64738:64738/tcp"

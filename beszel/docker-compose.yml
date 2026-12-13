@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "henrygd/beszel:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REPO:-henrygd/beszel}:${IMAGE_TAG:-latest}"
     container_name: beszel
     ports:
       - "${HTTP_BIND_ADDR:-127.0.0.1}:${HTTP_BIND_PORT:-8391}:8090"

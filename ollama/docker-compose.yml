@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'ollama/ollama:${OLLAMA_IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-ollama/ollama}:${IMAGE_TAG:-${OLLAMA_IMAGE_TAG:-latest}}'
     container_name: ollama
     #user: "${HOST_USER:-1000}"
     volumes:

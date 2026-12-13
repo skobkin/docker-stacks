@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "${DOCKER_IMAGE:-emby/embyserver}"
+    image: "${DOCKER_IMAGE:-${IMAGE_REPO:-emby/embyserver}:${IMAGE_TAG:-latest}}"
     container_name: emby
     volumes:
       - "${HOST_CONFIG_DIR:-./config}:/config"

@@ -4,7 +4,7 @@
 
 services:
   meshtastic-web:
-    image: 'ghcr.io/meshtastic/web:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-ghcr.io/meshtastic/web}:${IMAGE_TAG:-latest}'
     container_name: meshtastic-web
     ports:
       - "${WEBUI_BIND_ADDR:-127.0.0.1}:${WEBUI_BIND_PORT:-8397}:8080"

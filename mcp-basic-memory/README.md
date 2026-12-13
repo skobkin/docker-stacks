@@ -117,8 +117,9 @@ If your host UID/GID is not 1000, you have two options:
 1. Continue with UID/GID 1000 and accept the apparent ownership mismatch in
    `ls -l` output — the container will still read and write correctly.
 2. Rebuild the image locally with build args matching your UID/GID, then
-   point `IMAGE_TAG` at the local tag. This requires a `Dockerfile`; the
-   upstream image does not currently expose these as build args.
+   point `IMAGE_REPO` and `IMAGE_TAG` at the local image. This requires a
+   `Dockerfile`; the upstream image does not currently expose these as build
+   args.
 
 ## Authentication
 

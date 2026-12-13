@@ -3,7 +3,7 @@
 
 services:
   samba:
-    image: "${DOCKER_IMAGE:-ghcr.io/crazy-max/samba}:${IMAGE_TAG:-4.23.8-r0}"
+    image: "${IMAGE_REPO:-${DOCKER_IMAGE:-ghcr.io/crazy-max/samba}}:${IMAGE_TAG:-4.23.8-r0}"
     container_name: samba
     # SMB over TCP/445 for performance, multichannel, and host interface
     # visibility. There is intentionally no `ports:` block and no Traefik

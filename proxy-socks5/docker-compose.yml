@@ -1,7 +1,7 @@
 
 services:
   socks5:
-    image: serjs/go-socks5-proxy:latest
+    image: "${IMAGE_REPO:-serjs/go-socks5-proxy}:${IMAGE_TAG:-latest}"
     container_name: proxy-socks5
     ports:
       - "2080:1080/tcp"

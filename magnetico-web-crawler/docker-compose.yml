@@ -5,7 +5,7 @@
 
 services:
   magnetico-web-crawler:
-    image: 'skobkin/magnetico-web:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-skobkin/magnetico-web}:${IMAGE_TAG:-latest}'
     container_name: 'magnetico-web-crawler'
     hostname: 'magnetico-web-crawler'
     command: ['crawl']

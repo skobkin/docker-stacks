@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-traefik}"
-    image: 'maximhq/bifrost:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-maximhq/bifrost}:${IMAGE_TAG:-latest}'
     container_name: 'bifrost'
     hostname: 'bifrost'
     env_file: '.env'

@@ -4,7 +4,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: inbucket/inbucket:latest
+    image: "${IMAGE_REPO:-inbucket/inbucket}:${IMAGE_TAG:-latest}"
     container_name: inbucket
     ports:
       - "${HOST_HTTP_ADDR:-0.0.0.0}:${HOST_HTTP_PORT:-8389}:9000/tcp"

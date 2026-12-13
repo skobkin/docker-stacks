@@ -5,7 +5,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'vectorim/element-web:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-vectorim/element-web}:${IMAGE_TAG:-latest}'
     container_name: element-web
     volumes:
       - "./config/config.json:/app/config.json"

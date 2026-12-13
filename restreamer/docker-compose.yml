@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "datarhei/restreamer:${IMAGE_TAG:-2.12.0}"
+    image: "${IMAGE_REPO:-datarhei/restreamer}:${IMAGE_TAG:-2.12.0}"
     container_name: "restreamer"
     hostname: "restreamer"
     ports:

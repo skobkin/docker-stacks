@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'ghcr.io/skobkin/amdgputop-web:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-ghcr.io/skobkin/amdgputop-web}:${IMAGE_TAG:-latest}'
     container_name: 'amdgputop-web'
     hostname: 'amdgputop-web'
     ports:

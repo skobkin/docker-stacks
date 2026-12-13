@@ -2,7 +2,7 @@ services:
   luanti:
     # Official Luanti (formerly Minetest) server image
     # https://docs.luanti.org/for-server-hosts/setup/containers/
-    image: 'ghcr.io/luanti-org/luanti:${IMAGE_TAG:-5.17}'
+    image: '${IMAGE_REPO:-ghcr.io/luanti-org/luanti}:${IMAGE_TAG:-5.17}'
     container_name: luanti
     # Game and world selection. A world that does not exist yet is created
     # on first start and permanently bound to GAME_ID (world.mt). Never point

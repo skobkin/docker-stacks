@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "skobkin/mastodon-mcp:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REPO:-skobkin/mastodon-mcp}:${IMAGE_TAG:-latest}"
     container_name: mcp-mastodon
     # The image already defaults to streamable-http on 0.0.0.0:8080 via the
     # MASTODON_MCP_TRANSPORT__TYPE / MASTODON_MCP_TRANSPORT__LISTEN ENVs

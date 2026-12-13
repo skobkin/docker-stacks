@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "skobkin/miniflux-mcp-hardened:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REPO:-skobkin/miniflux-mcp-hardened}:${IMAGE_TAG:-latest}"
     container_name: mcp-miniflux
     environment:
       MINIFLUX_URL: "${MINIFLUX_URL:?}"  # upstream fails fast without this

@@ -2,7 +2,7 @@
 services:
   server:
     # https://hub.docker.com/r/thmhoag/arkserver
-    image: thmhoag/arkserver:latest
+    image: "${IMAGE_REPO:-thmhoag/arkserver}:${IMAGE_TAG:-latest}"
     container_name: 'ark-server'
     #network_mode: "host"
     ports:

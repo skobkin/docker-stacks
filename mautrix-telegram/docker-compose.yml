@@ -2,7 +2,7 @@
 
 services:
   mautrix-telegram:
-    image: "dock.mau.dev/mautrix/telegram:${IMAGE_VERSION:-latest}"
+    image: "${IMAGE_REPO:-dock.mau.dev/mautrix/telegram}:${IMAGE_TAG:-${IMAGE_VERSION:-latest}}"
     container_name: mautrix-telegram
     volumes:
       # This volume is also used by 'synapse' stack.

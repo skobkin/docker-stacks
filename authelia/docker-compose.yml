@@ -6,7 +6,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-traefik}"
-    image: "authelia/authelia:${IMAGE_TAG:-4}"
+    image: "${IMAGE_REPO:-authelia/authelia}:${IMAGE_TAG:-4}"
     container_name: authelia
     hostname: authelia
     command: ["authelia"]

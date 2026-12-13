@@ -3,7 +3,7 @@ services:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: 'lscr.io/linuxserver/hedgedoc:${IMAGE_TAG:-latest}'
+    image: '${IMAGE_REPO:-lscr.io/linuxserver/hedgedoc}:${IMAGE_TAG:-latest}'
     container_name: 'hedgedoc'
     env_file: '.env'
     environment:
