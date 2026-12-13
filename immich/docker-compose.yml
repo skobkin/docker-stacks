@@ -38,7 +38,7 @@ services:
   immich-machine-learning:
     container_name: immich_machine_learning
     # For hardware acceleration, add one of -[armnn, cuda, openvino] to the image tag.
-    # Example: ML_IMAGE_TAG=release-cuda in .env.
+    # Example: ML_IMAGE_TAG=${IMMICH_VERSION}-cuda in .env, so ML stays on the server version.
     image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-release}}'
     extends: # uncomment this section for hardware acceleration - see https://immich.app/docs/features/ml-hardware-acceleration
       file: 'hwaccel.ml.yml'
