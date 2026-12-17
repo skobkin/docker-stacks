@@ -1,11 +1,11 @@
-# https://github.com/vectorize-io/hindsight
+# https://github.com/hindsightai/hindsight
 
 services:
   hindsight:
     extends:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
-    image: "${IMAGE_REPO:-ghcr.io/vectorize-io/hindsight}:${IMAGE_TAG:-0.9}"
+    image: "${IMAGE_REPO:-ghcr.io/vectorize-io/hindsight}:${IMAGE_TAG:-1}"
     container_name: hindsight
     ports:
       - "${API_BIND_ADDR:-127.0.0.1}:${API_BIND_PORT:-8419}:8888/tcp"
@@ -18,13 +18,29 @@ services:
       HINDSIGHT_API_MCP_AUTH_TOKEN: "${HINDSIGHT_API_KEY:?Set HINDSIGHT_API_KEY in .env}"
       HINDSIGHT_CP_DATAPLANE_API_KEY: "${HINDSIGHT_API_KEY:?Set HINDSIGHT_API_KEY in .env}"
       HINDSIGHT_CP_ACCESS_KEY: "${HINDSIGHT_CP_ACCESS_KEY:?Set HINDSIGHT_CP_ACCESS_KEY in .env}"
+      # Pinned so an image update cannot change them: stored vectors depend on the
+      # embedding model, and 1.x switched the default local reranker.
+      HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL: "${HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL:-BAAI/bge-small-en-v1.5}"
+      HINDSIGHT_API_RERANKER_LOCAL_MODEL: "${HINDSIGHT_API_RERANKER_LOCAL_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}"
+      # Setting this also keeps reflect at 120s; unset, 1.x caps reflect at 30s.
+      HINDSIGHT_API_LLM_TIMEOUT: "${HINDSIGHT_API_LLM_TIMEOUT:-120}"
+      # Knowledge banks are on by default upstream; opt in explicitly here.
+      HINDSIGHT_API_ENABLE_KB: "${HINDSIGHT_API_ENABLE_KB:-false}"
     volumes:
       - "${HOST_DATA_DIR:-./data}:/home/hindsight/.pg0:rw"
+      # Hugging Face cache: keeps downloaded models across container recreation.
+      - "${HOST_MODELS_DIR:-./models}:/home/hindsight/.cache/huggingface:rw"
       - /etc/localtime:/etc/localtime:ro
     shm_size: "${SHM_SIZE:-1g}"
-    stop_grace_period: 30s
+    # The image's shutdown handler waits up to 60s for the API and PostgreSQL.
+    stop_grace_period: 75s
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8888/health"]
+      # The image has no curl since 0.10. Standard-library Python also works on 0.9.
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8888, timeout=5); c.request('GET', '/health'); raise SystemExit(c.getresponse().status >= 400)"
       interval: 30s
       timeout: 10s
       retries: 3

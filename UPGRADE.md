@@ -1,3 +1,54 @@
+## 2026-12-17 - Hindsight 1.x
+
+### Affected stacks
+
+- `hindsight`
+
+### Explanation
+
+The default image tag moves from `0.9` to `1`; the image stays `ghcr.io/vectorize-io/hindsight`. An existing `.env` with `IMAGE_TAG=0.9` stays on 0.9 until you change it; without `IMAGE_TAG`, the next `docker compose up` upgrades to 1.x.
+
+Database migrations run automatically on the first 1.x start and need no manual SQL. The embedded PostgreSQL major version stays 18. There is no downgrade: 0.9 starts against a migrated database with only a warning, so rolling back means restoring a backup.
+
+The stack now sets these in Compose, and each can be overridden in `.env`:
+
+- `HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL=BAAI/bge-small-en-v1.5` and `HINDSIGHT_API_RERANKER_LOCAL_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2`, the models used so far. Upstream's default reranker is now `hindsight-ai/hs-rerank-1`.
+- `HINDSIGHT_API_LLM_TIMEOUT=120`, the previous default. Without it, reflect would time out after 30 seconds.
+- `HINDSIGHT_API_ENABLE_KB=false`. Knowledge banks are new and on by default upstream.
+
+The healthcheck no longer uses `curl`, which the image dropped, the stop grace period is 75 seconds, and Traefik now routes `/version` to the API.
+
+The stack now mounts `HOST_MODELS_DIR` (default `./models`) as the Hugging Face cache, because the 1.x image does not contain the reranker model above. The directory must be writable by UID/GID 1000, **even if you stay on 0.9**. The first start downloads the local models in use into it (about 220 MB for both, about 90 MB for the reranker alone if embeddings come from an external provider), and the API does not start without them.
+
+With external embeddings, 1.x also sends up to 8 embedding requests at once where 0.9 sent the batches of one call in turn, and the `openai` provider now gives up on a request after a fixed 60 seconds. For a slow or CPU-only server, set `HINDSIGHT_API_EMBEDDINGS_MAX_CONCURRENT_REQUESTS=1`, and lower `HINDSIGHT_API_EMBEDDINGS_OPENAI_BATCH_SIZE` (default 100) if requests still time out.
+
+Changes for API and MCP clients:
+
+- `GET .../mental-models` returns metadata only by default; request `detail=content` or `detail=full` for the text.
+- The deprecated bank `profile` and `background` endpoints are removed.
+- MCP knowledge page tools are renamed: `get_knowledge_base_tree` → `get_page_tree`, `search_knowledge_base` → `search_pages`, `get_knowledge_page` → `get_page`, `create_knowledge_folder` → `create_page_folder`, `create_knowledge_page` → `create_page`, `update_knowledge_node` → `update_page_node`, `delete_knowledge_node` → `delete_page_node`. Old names still run until 2.x but are no longer listed, so update per-tool permission rules.
+- MCP `recall` sends each distinct `context` once, in a top-level `contexts` map; results refer to it by `context_ref` instead of carrying `context`. HTTP recall is unchanged.
+- New bank and mental model IDs cannot contain `/`, and new bank IDs cannot start with `_`. Existing ones are not re-checked.
+
+Behavior changes left at upstream defaults:
+
+- Recall detects dates with `text2date`; `HINDSIGHT_API_QUERY_ANALYZER=dateparser` restores the previous parser.
+- `HINDSIGHT_API_ENTITY_TRGM_SIMILARITY_THRESHOLD` rose from `0.15` to `0.3`.
+- Reflect uses structured output instead of native tool calls, held to a strict schema unless `HINDSIGHT_API_LLM_STRICT_SCHEMA_REFLECT=false`.
+- Default LLM models changed for several providers.
+
+These variables are no longer supported: `HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_FORCED_TOOL`, `HINDSIGHT_API_LLM_SUPPORTS_MAX_ITEMS`, `HINDSIGHT_API_MENTAL_MODEL_REFRESH_CONCURRENCY`, `HINDSIGHT_API_REFLECT_PROMPT_CACHE_ENABLED`, `HINDSIGHT_API_WEBHOOK_DELIVERY_POLL_INTERVAL_SECONDS`, `HINDSIGHT_API_EMBEDDINGS_LOCAL_ALLOW_MPS`, `HINDSIGHT_API_RERANKER_LOCAL_ALLOW_MPS`.
+
+### Migration
+
+1. If `hindsight/.env` has no `IMAGE_TAG`, add `IMAGE_TAG=0.9` before recreating the container, so the backup is taken before any migration.
+2. Back up as described in [`hindsight/README.md`](./hindsight/README.md#backup-and-restore): stop the stack and archive the data directory and `.env`.
+3. Check that `HINDSIGHT_API_LLM_MODEL` is set, as well as the model of every operation-specific LLM you configured. Remove the unsupported variables listed above.
+4. In `hindsight/`, run `sudo chown -R 1000:1000 models` (or the directory set in `HOST_MODELS_DIR`) and make sure the host can reach `huggingface.co`. Do this before any `docker compose up` with the updated stack.
+5. In `.env`, set `IMAGE_TAG=1` (or `1.3`).
+6. Run `docker compose pull && docker compose up -d`, then watch `docker compose logs -f` until the migrations finish. On a large instance that needs more than 300 seconds, set `HINDSIGHT_API_STARTUP_WAIT_SECONDS` higher first.
+7. Check that `GET /version` reports 1.x, run a recall and a reflect, and update clients affected by the changes above.
+
 ## 2026-12-13 - mastodon-fe-gts stack removed
 
 ### Affected stacks

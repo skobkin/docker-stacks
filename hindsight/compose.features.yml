@@ -16,6 +16,7 @@ services:
         PathPrefix(`/docs`) ||
         Path(`/openapi.json`) ||
         PathPrefix(`/health`) ||
+        Path(`/version`) ||
         Path(`/metrics`))
       traefik.http.routers.hindsight-api.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
       traefik.http.routers.hindsight-api.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"

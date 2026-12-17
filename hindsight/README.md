@@ -1,6 +1,6 @@
 # Hindsight
 
-[Hindsight](https://github.com/vectorize-io/hindsight) provides long-term
+[Hindsight](https://github.com/hindsightai/hindsight) provides long-term
 memory for AI agents. This stack runs the API, MCP server, Control Plane UI,
 and embedded PostgreSQL (pg0) in one container.
 
@@ -14,8 +14,8 @@ as Hermes without publishing the API beyond the Docker host.
 docker network create ai-tools
 cp .env.dist .env
 nano -w .env
-mkdir -p data
-sudo chown -R 1000:1000 data
+mkdir -p data models
+sudo chown -R 1000:1000 data models
 docker compose up -d
 ```
 
@@ -26,8 +26,20 @@ Generate different values for `HINDSIGHT_API_KEY` and
 openssl rand -hex 32
 ```
 
-The upstream image runs as UID/GID 1000. The bind-mounted `data` directory
-must be writable by that user or embedded pg0 will refuse to start.
+The upstream image runs as UID/GID 1000. The bind-mounted `data` and `models`
+directories must be writable by that user or Hindsight will not start.
+
+## Image and upgrades
+
+The default image is `ghcr.io/vectorize-io/hindsight:1`. Override it with
+`IMAGE_REPO` and `IMAGE_TAG`; upstream also serves the same images as
+`images.hindsight.ai/hindsight`.
+
+The `1` tag follows every 1.x release, and upstream has shipped breaking changes
+in 1.x minor releases. Database migrations run automatically at startup and are
+not reverted by going back to an older image, so [back up](#backup-and-restore)
+before updates, or pin a minor tag such as `1.3`. Read
+[UPGRADE.md](../UPGRADE.md) before moving an existing 0.9 instance to 1.x.
 
 ## Endpoints
 
@@ -55,12 +67,44 @@ model: gemma-4-e4b-noreason
 
 The model alias must exist in the deployed `llama-swap` configuration. Strict
 schema output is enabled because it improves structured extraction with small
-self-hosted models.
+self-hosted models. LLM requests, including reflect, time out after
+`HINDSIGHT_API_LLM_TIMEOUT` seconds (120 here).
 
 For a cheap hosted alternative, comment the active llama-swap variables in
 `.env` and uncomment the native MiniMax example using `MiniMax-M3`. Do not set a
 base URL for the native MiniMax provider; it uses the global API endpoint.
-See the [supported models and providers](https://hindsight.vectorize.io/developer/models).
+See the [supported models and providers](https://hindsight.ai/oss/developer/models).
+
+### Embedding and reranking models
+
+By default both run on the CPU inside the container; the official image has no
+GPU support for them. The Compose file pins them so that an image update cannot
+change them; `.env` can override either one.
+
+| Purpose | Model |
+|---|---|
+| Embeddings | `BAAI/bge-small-en-v1.5` |
+| Reranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+
+The Hugging Face cache is kept under `HOST_MODELS_DIR` (default `./models`). The
+first start downloads the local models in use (about 220 MB for both) and needs
+access to `huggingface.co`; the API does not start if a download fails. Later
+starts and container recreations use the cache.
+
+The mount hides the models bundled in the image, so any other local model is
+also downloaded into this directory once, including the one knowledge banks use
+when enabled. The directory can be deleted and is rebuilt on the next start.
+
+An external embedding or reranking server can replace either model, selected by
+`HINDSIGHT_API_EMBEDDINGS_PROVIDER` or `HINDSIGHT_API_RERANKER_PROVIDER`. For a
+slow or CPU-only embedding server, see the commented settings in `.env.dist`.
+
+## Optional features
+
+[Knowledge banks](https://hindsight.ai/oss/developer/knowledge-banks) are
+disabled; set `HINDSIGHT_API_ENABLE_KB=true` to enable them.
+[Decision models](https://hindsight.ai/oss/developer/decision-models) are not
+configured; `.env.dist` has commented examples.
 
 ## Traefik
 
@@ -72,7 +116,7 @@ external `traefik` network to expose Hindsight on the LAN. See the common
 A single hostname serves both components without a custom image build:
 
 - `/v1`, `/mcp`, `/docs`, `/openapi.json`, `/health` (including sub-paths such
-  as `/health/live`), and `/metrics` route to the API on port 8888.
+  as `/health/live`), `/version`, and `/metrics` route to the API on port 8888.
 - All remaining paths, including `/`, route to the Control Plane on port 9999.
 
 The API router has a higher priority than the UI catch-all. Both use the shared
@@ -121,7 +165,7 @@ these integration settings:
 
 Here `cloud` means connecting to a remote Hindsight API; the URL can point to
 this self-hosted container. See the
-[Hindsight Hermes integration](https://hindsight.vectorize.io/sdks/integrations/hermes).
+[Hindsight Hermes integration](https://hindsight.ai/oss/sdks/integrations/hermes).
 
 ## Claude Code, Codex, and OpenCode
 
@@ -146,7 +190,7 @@ retains sessions automatically; its pipeline replaces the Hermes-specific
 
 Integration details:
 
-- [Hindsight coding agents](https://hindsight.vectorize.io/sdks/integrations/coding-agents)
+- [Hindsight coding agents](https://hindsight.ai/oss/sdks/integrations/coding-agents)
 - [Claude Code MCP](https://code.claude.com/docs/en/mcp)
 - [Codex MCP](https://developers.openai.com/codex/mcp)
 - [OpenCode plugins](https://opencode.ai/docs/plugins/)
@@ -154,9 +198,9 @@ Integration details:
 
 ## Storage and resources
 
-Embedded pg0 data is persisted under `HOST_DATA_DIR` (default `./data`). Back
-up this directory together with `.env`, and allow the 30-second Compose stop
-grace period so PostgreSQL can flush its WAL cleanly.
+Embedded pg0 data is persisted under `HOST_DATA_DIR` (default `./data`). Allow
+the 75-second Compose stop grace period so in-flight work finishes and
+PostgreSQL can flush its WAL cleanly.
 
 `SHM_SIZE` defaults to `1g`, a practical default for the embedded PostgreSQL
 deployment. The full Hindsight image also loads local embedding and reranking
@@ -164,9 +208,33 @@ models; budget roughly 2 GiB for the API plus 1 GiB or more for the database.
 Upstream recommends an external PostgreSQL service for larger or
 production-critical deployments.
 
+## Backup and restore
+
+Archive the data directory and `.env` while the stack is stopped. Adjust `data`
+if `HOST_DATA_DIR` points elsewhere:
+
+```shell
+docker compose stop
+sudo tar --numeric-owner -cpzf ~/hindsight-backup-$(date +%F).tar.gz data .env
+docker compose start
+```
+
+The archive contains memories and secrets; store it accordingly.
+
+To restore, set `IMAGE_TAG` to the version that wrote the backup (`GET /version`
+reports it while the stack runs, so note it down), set the current data aside,
+and unpack the archive:
+
+```shell
+docker compose down
+sudo mv data data.old
+sudo tar --numeric-owner -xpzf ~/hindsight-backup-YYYY-MM-DD.tar.gz data
+docker compose up -d
+```
+
 ## References
 
-- [Hindsight documentation](https://hindsight.vectorize.io)
-- [Docker installation](https://hindsight.vectorize.io/developer/installation)
-- [Configuration reference](https://hindsight.vectorize.io/developer/configuration)
-- [MCP server](https://hindsight.vectorize.io/developer/mcp-server)
+- [Hindsight documentation](https://hindsight.ai/oss)
+- [Docker installation](https://hindsight.ai/oss/developer/installation)
+- [Configuration reference](https://hindsight.ai/oss/developer/configuration)
+- [MCP server](https://hindsight.ai/oss/developer/mcp-server)
