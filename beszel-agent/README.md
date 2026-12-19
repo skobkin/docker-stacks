@@ -17,6 +17,8 @@ How to handle this:
 - Use `EXTRA_MOUNT_1..5` for host paths/disks you want shown in Beszel.
 - Pass GPU-related devices via `GPU_DEVICE_1..5` when GPU monitoring is needed.
 - Pass disk controller devices via `SMART_DEVICE_1..20` for S.M.A.R.T. data.
+- Set `ZFS_DEVICE=/dev/zfs` for ZFS pool data.
+- Use `EXTRA_CAP_1..3` for additional capabilities (Wi-Fi, Intel i915 GPU).
 - Keep `SYSTEMD_DBUS_SOCKET` mounted for systemd service monitoring.
 - If a metric is missing, first check whether the relevant host path/device is mounted.
 
@@ -46,6 +48,73 @@ S.M.A.R.T. collection requires `smartctl` inside the agent container.
 - Pass SMART devices via `SMART_DEVICE_1..20`.
 - Prefer controller paths (`/dev/sda`, `/dev/nvme0`) over partitions (`/dev/sda1`, `/dev/nvme0n1`).
 - If there are problems with NVMe, map partition to controller target (example: `/dev/nvme0n1:/dev/nvme0`).
+
+## Storage Pools (ZFS / Btrfs)
+
+Guide: https://beszel.dev/guide/storage-pools
+
+- ZFS:
+  - Set `ZFS_DEVICE=/dev/zfs`. Set it only on hosts that have ZFS: Docker refuses to start the container if the device does not exist.
+  - Use an image with ZFS utilities: the default `alpine` tag, or the Intel/NVIDIA images.
+  - Pools and datasets are detected automatically; do not add them to `EXTRA_FILESYSTEMS`.
+- Btrfs:
+  - Filesystems are detected automatically, with no device or special image.
+  - For accurate capacity, mount one folder per filesystem with `EXTRA_MOUNT_*`. Without it the UI shows raw device sizes.
+
+Pool details are refreshed every `ZFS_INTERVAL` (default `1h`).
+
+## Wi-Fi
+
+Signal strength monitoring needs the `NET_ADMIN` capability in addition to host networking: set `EXTRA_CAP_1=NET_ADMIN`.
+
+Be aware that with host networking this capability lets the container change the host network configuration. Set `SKIP_WIFI=true` to disable the feature.
+
+## GPU
+
+Guide: https://beszel.dev/guide/gpu
+
+Vendor images have no `alpine` tag, so set both variables:
+
+```dotenv
+# Intel
+IMAGE_REPO=henrygd/beszel-agent-intel
+IMAGE_TAG=latest
+# NVIDIA
+#IMAGE_REPO=henrygd/beszel-agent-nvidia
+#IMAGE_TAG=latest
+```
+
+Some setups need settings that this stack does not declare. Add them in a `docker-compose.override.yml` next to `docker-compose.yml`.
+
+- Intel i915: pass the card with `GPU_DEVICE_1=/dev/dri/card0` (check `ls /dev/dri`) and set `EXTRA_CAP_2=PERFMON`. The host may also need `sysctl kernel.perf_event_paranoid=2`.
+- Intel Xe / Arc: pass `GPU_DEVICE_1=/dev/dri` and share the host PID namespace, otherwise utilization reads 0%:
+
+  ```yaml
+  services:
+    beszel-agent:
+      pid: host
+  ```
+
+- NVIDIA: install the NVIDIA Container Toolkit on the host and reserve the GPU:
+
+  ```yaml
+  services:
+    beszel-agent:
+      deploy:
+        resources:
+          reservations:
+            devices:
+              - driver: nvidia
+                count: all
+                capabilities: [utility]
+  ```
+
+## Limitations of the Docker Agent
+
+- systemd service logs are not available: the images do not include `journalctl`.
+- Package update checks are skipped.
+
+Both require the [binary agent](https://beszel.dev/guide/agent-installation).
 
 ## Optional Directory and GPU Mounts
 

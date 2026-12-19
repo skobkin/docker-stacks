@@ -43,9 +43,14 @@ services:
       - "${GPU_DEVICE_3:-/dev/null}:${GPU_DEVICE_3:-/dev/null}"
       - "${GPU_DEVICE_4:-/dev/null}:${GPU_DEVICE_4:-/dev/null}"
       - "${GPU_DEVICE_5:-/dev/null}:${GPU_DEVICE_5:-/dev/null}"
+      - "${ZFS_DEVICE:-/dev/null}:${ZFS_DEVICE:-/dev/null}"
     cap_add:
       - SYS_RAWIO
       - SYS_ADMIN
+      # Opt-in slots. The defaults are capabilities Docker grants anyway, so unset slots change nothing.
+      - "${EXTRA_CAP_1:-CHOWN}"
+      - "${EXTRA_CAP_2:-DAC_OVERRIDE}"
+      - "${EXTRA_CAP_3:-FOWNER}"
     environment:
       DISABLE_SSH: "${DISABLE_SSH:-true}"
       LISTEN: "${LISTEN:-45876}"
