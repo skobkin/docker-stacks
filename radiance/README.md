@@ -36,7 +36,7 @@ Radiance does not use ROCm from the host and does not run on NVIDIA or Intel GPU
 3. Put models into `./models` (see [Models](#models-and-conversion)).
 4. Start the stack with `docker compose up -d`.
 
-`API_KEY` is required and the stack refuses to start without it. Every request needs
+`API_KEY` is required: replace the placeholder, because the stack only refuses to start when the value is empty. Every request needs
 `Authorization: Bearer <key>` or `X-Api-Key: <key>`, except `/health`, `/ping` and the
 dashboard page.
 
