@@ -1,0 +1,17 @@
+services:
+  # Localhost-bound port, no reverse proxy.
+  default:
+    ports:
+      - "${HTTP_BIND_ADDR:-127.0.0.1}:${HTTP_BIND_PORT:-8423}:8000"
+
+  # Behind Traefik: no published ports, reached through the proxy only.
+  traefik:
+    networks:
+      - traefik
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: '${TRAEFIK_NETWORK:-traefik}'
+      traefik.http.routers.radiance.rule: 'Host(`${TRAEFIK_HOST}`)'
+      traefik.http.routers.radiance.entrypoints: '${TRAEFIK_ENTRYPOINT:-websecure}'
+      traefik.http.routers.radiance.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.services.radiance.loadbalancer.server.port: '${TRAEFIK_SERVICE_PORT:-8000}'

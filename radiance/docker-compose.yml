@@ -1,0 +1,90 @@
+# radiance - inference server for AMD GPUs (on-demand multi-model fleet)
+# https://codeberg.org/StillDeadcode/radiance
+
+x-radiance-gpu: &radiance-gpu
+  image: "${IMAGE_REPO:-stilldeadcode/radiance}:${IMAGE_TAG:-2.12.0}"
+  # Run as a regular host user instead of root. The files in ./models and ./cache
+  # must be readable (and for the cache, writable) by it.
+  user: "${PUID:-1000}:${PGID:-1000}"
+  devices:
+    - "${DEV_KFD:-/dev/kfd}:${DEV_KFD:-/dev/kfd}"
+    - "${DEV_DRI:-/dev/dri}:${DEV_DRI:-/dev/dri}"
+  group_add:
+    # Host GIDs owning the GPU device nodes. Discover with:
+    #   getent group render | cut -d: -f3
+    #   getent group video | cut -d: -f3
+    - "${RENDER_GID:?set RENDER_GID in .env}"
+    - "${VIDEO_GID:?set VIDEO_GID in .env}"
+  # Docker's default seccomp profile blocks io_uring and the NUMA binding calls
+  # the ROCm runtime makes. Upstream runs unconfined; see README.md to confine.
+  security_opt:
+    - "seccomp=${SECCOMP_PROFILE:-unconfined}"
+  ulimits:
+    memlock: -1
+
+services:
+  radiance:
+    <<: *radiance-gpu
+    extends:
+      file: ./compose.features.yml
+      service: "${COMPOSE_VARIANT:-traefik}"
+    container_name: radiance
+    env_file: .env
+    command:
+      - --config
+      - /config/radiance.yaml
+    environment:
+      # Read by `server.api-key-env` in config/radiance.yaml. Required: the
+      # server must never start without authentication.
+      API_KEY: "${API_KEY:?set API_KEY in .env}"
+      # GPU the fleet runs on, by index.
+      ROCR_VISIBLE_DEVICES: "${GPU_INDEX:-0}"
+    volumes:
+      - "${HOST_CONFIG_DIR:-./config}:/config:ro"
+      - "${HOST_MODELS_DIR:-./models}:/models:ro"
+      # Download cache for models given as Hugging Face repo IDs (server.download-dir).
+      - "${HOST_CACHE_DIR:-./cache}:/cache"
+    init: true
+    # The server finishes the step in flight and releases the GPU on SIGTERM.
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "${LOG_MAX_SIZE:-5m}"
+        max-file: "${LOG_MAX_FILE:-5}"
+    networks:
+      - ai-tools
+
+  # Conversion helper, not started by `docker compose up`.
+  #   docker compose run --rm radiance-convert <input> -o /models/<name>.rad ...
+  #   docker compose run --rm --entrypoint rad-info radiance-convert /models/<name>.rad
+  # See README.md.
+  radiance-convert:
+    <<: *radiance-gpu
+    profiles:
+      - tools
+    entrypoint:
+      - rad-convert
+    environment:
+      ROCR_VISIBLE_DEVICES: "${GPU_INDEX:-0}"
+      # Used by hfget.sh for gated or private Hugging Face repositories.
+      HF_TOKEN: "${HF_TOKEN:-}"
+    volumes:
+      - "${HOST_MODELS_DIR:-./models}:/models"
+      - "${HOST_SOURCES_DIR:-./sources}:/sources"
+    init: true
+    restart: "no"
+
+networks:
+  ai-tools:
+    external: true
+  traefik:
+    external: true
+    name: "${TRAEFIK_NETWORK:-traefik}"

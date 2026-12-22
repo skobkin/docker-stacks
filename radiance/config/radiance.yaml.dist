@@ -1,0 +1,159 @@
+# Radiance fleet configuration.
+#
+# Copy this file to radiance.yaml. The server reads it at start; after editing
+# `models:`, `defaults:` or the tunable `scheduler:` keys, apply it without a
+# restart (see README.md):
+#   docker compose kill -s SIGHUP radiance
+# Changing server.host, server.port, cards or memory.host-floor-mib needs a restart.
+#
+# Upstream docs: https://codeberg.org/StillDeadcode/radiance/src/branch/main/docs/GUIDE.md
+#                https://codeberg.org/StillDeadcode/radiance/src/branch/main/docs/MULTIMODEL.md
+#
+# A model is a `.rad` container, an unquantised Hugging Face checkpoint directory,
+# or a Hugging Face repo ID. Radiance cannot load a raw .gguf: convert it with
+# `radiance-convert` (README.md). An entry's name is the model id clients send.
+#
+# NOTE: the entries below were written for a 16 GB RDNA3 card (RX 7800 XT) and have
+# not been run on one. Prebuilt containers from third parties (for example the
+# `keptn/*` KTQ builds or `gostar77/*` IQ4R/IQ5R builds) target RDNA4 and need extra
+# out-of-tree plugins; this file only uses upstream recipes and stock kernels.
+
+server:
+  # The default 127.0.0.1 would be unreachable from other containers.
+  host: 0.0.0.0
+  port: 8000
+  # Name of the environment variable holding the API key (set from .env).
+  api-key-env: API_KEY
+  # The image has no HOME; keep the Hugging Face download cache on the mounted volume.
+  download-dir: /cache/hf
+  # Behind Traefik, trust X-Forwarded-For from the proxy network. See `server:` in GUIDE.md.
+  #trusted-proxy: ["172.18.0.0/16"]
+
+memory:
+  # VRAM left free on the card. Raise it if the desktop or another service
+  # (for example llama-swap) uses the same GPU.
+  gpu-headroom-mib: 256
+  # Alternatively fix the VRAM budget instead (mutually exclusive with gpu-headroom-mib):
+  #gpu-memory-mib: 12288
+
+scheduler:
+  load-timeout: 600s
+  # Keep a model resident at least this long after a request before swapping it out.
+  #swap-hold: 30s
+
+defaults:
+  kv-cache-dtype: i8
+  # Do not load anything before the first request names it (keeps /health green
+  # while models are cold, and lets the server start before conversions finish).
+  preload: false
+  # Release the card for other services after 15 minutes idle. Useful while
+  # llama-swap runs on the same GPU.
+  ttl: 15m
+  park: unload
+
+models:
+  # --- Smoke test: prebuilt upstream container, no conversion needed -----------------
+  # Download (about 3 GB, see README.md):
+  #   docker compose run --rm --entrypoint /opt/radiance/libexec/radiance/hfget.sh \
+  #     radiance-convert StillDeadcode/minicpm5-2b-iq8r /models/minicpm5-2b-iq8r
+  minicpm5-2b:
+    model: /models/minicpm5-2b-iq8r/minicpm5-2b-iq8r.rad
+    tp: 1
+    max-num-seqs: 8
+    max-model-len: 32768
+    max-num-batched-tokens: 512
+
+  # --- Gemma 4 12B (text, images, audio) ----------------------------------------------
+  # Int8 trunk with Google's assistant head for speculative decoding. About 13 GB of
+  # weights: tight on 16 GB, hence the short context and host-RAM towers.
+  # Convert (README.md): data/recipes/gemma4-12b-i8g.recipe
+  gemma4-12b:
+    model: /models/gemma4-12b-i8g.rad
+    tp: 1
+    max-num-seqs: 4
+    max-model-len: 16384
+    max-num-batched-tokens: 2048
+    vision-tower-placement: ram
+    embedding-placement: ram
+    num-speculative-tokens: 6
+    draft-window: adaptive
+    temp: 1.0
+    top-p: 0.95
+    top-k: 64
+
+  # --- LiquidAI d1-2B decision model (serves /v1/systemone) ---------------------------
+  # Convert (README.md): rad-convert --set decision.type=d1, no recipe (bf16, about 4 GB).
+  d1-2b:
+    model: /models/d1-2b-bf16.rad
+    tp: 1
+
+  # --- Optional entries -----------------------------------------------------------------
+
+  # Gemma 4 E4B. The upstream E4B recipes are written for a Nemotron-3.5-Bolt-E4B bf16
+  # checkpoint; applying them to google/gemma-4-E4B-it is unverified.
+  # Convert: data/recipes/gemma4-e4b-bf16-w4a8.recipe
+  #gemma4-e4b:
+  #  model: /models/gemma4-e4b-w4a8.rad
+  #  tp: 1
+  #  max-num-seqs: 4
+  #  max-model-len: 32768
+  #  max-num-batched-tokens: 2048
+  #  vision-tower-placement: ram
+  #  embedding-placement: ram
+
+  # Gemma 4 26B-A4B (MoE). About 26 GB at int8, so the routed experts that do not fit
+  # on the card live in a pinned host pool (expert_tiered); size host-pool-mib to the
+  # host RAM you can spare. The recipe needs a checkpoint with the trunk padded to 2176
+  # (see the recipe header) and the DFlash drafter; neither is covered by this stack.
+  # Convert: data/recipes/gemma4-26b-a4b-iq8r-v4-i8e.recipe
+  #gemma4-26b-a4b:
+  #  model: /models/gemma4-26b-a4b-dflash-iq8r-i8e.rad
+  #  tp: 1
+  #  placement: expert_tiered
+  #  host-pool-mib: 16384
+  #  max-num-seqs: 2
+  #  max-model-len: 16384
+  #  max-num-batched-tokens: 2048
+
+  # Qwen4-35B-A3B (MoE). About 54 GB at int8: needs a large host pool (and RAM) on a
+  # 16 GB card. Upstream lists it for 32 GB+ cards only.
+  # Convert: data/recipes/qwen4-35b-a3b-iq8r.recipe
+  #qwen4-35b-a3b:
+  #  model: /models/qwen4-35b-a3b-iq8r.rad
+  #  tp: 1
+  #  placement: expert_tiered
+  #  host-pool-mib: 40960
+  #  max-num-seqs: 2
+  #  max-model-len: 16384
+  #  max-num-batched-tokens: 2048
+
+  # Muse Glimmer 1.5 30B (dense). The IQ8R recipe makes a roughly 36 GB container: it does
+  # not fit a 16 GB card and is here for larger GPUs. Upstream's 16 GB-class builds for
+  # the 1.0 model are W4A8 (data/recipes/museglimmer-30b-w4a8.recipe).
+  # Convert: data/recipes/museglimmer-1.5-30b-iq8r.recipe (needs the DFlash2 assistant)
+  #muse-glimmer-1.5-30b:
+  #  model: /models/muse-glimmer-1.5-30b-iq8r-df2.rad
+  #  tp: 1
+  #  max-num-seqs: 4
+  #  max-model-len: 32768
+  #  max-num-batched-tokens: 2048
+
+  # --- Embeddings ------------------------------------------------------------------------
+  # Qwen3-Embedding serves the unquantised HF checkpoint directly (/v1/embeddings):
+  #   docker compose run --rm --entrypoint /opt/radiance/libexec/radiance/hfget.sh \
+  #     radiance-convert Qwen/Qwen3-Embedding-0.6B /models/Qwen3-Embedding-0.6B
+  #qwen3-embedding-0.6b:
+  #  model: /models/Qwen3-Embedding-0.6B
+  #  tp: 1
+  #  max-num-seqs: 32
+  #  max-model-len: 8192
+  #  max-num-batched-tokens: 8192
+
+  # Lighter option: nomic-embed-text-v2-moe (0.94 GB bf16), converted once.
+  # Convert: data/recipes/nomic-embed-v2-moe-bf16.recipe
+  #nomic-embed-v2-moe:
+  #  model: /models/nomic-embed-v2-moe-bf16.rad
+  #  tp: 1
+  #  max-num-seqs: 32
+  #  max-model-len: 8192
+  #  max-num-batched-tokens: 8192
