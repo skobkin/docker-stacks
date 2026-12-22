@@ -1,4 +1,4 @@
-## 2026-12-10 - Immich: Compose refresh from upstream v3.4.2
+## 2026-12-22 - Immich v4 with PostgreSQL 19
 
 ### Affected stacks
 
@@ -6,10 +6,45 @@
 
 ### Explanation
 
-The stack now follows the upstream `v3.4.2` Compose files. The local
+The stack now follows the upstream `v4.0.1` Compose files. The local
 customizations stay: Traefik variant, bind address and port, DB sharing mode,
-bind-mounted model cache, log rotation, `unless-stopped` and the lean
-VectorChord-only PostgreSQL image.
+bind-mounted model cache, log rotation and `unless-stopped`. See the upstream
+[v4 migration guide](https://immich.app/blog/v4-migration) for all changes.
+
+Changes from Immich v4:
+
+- **Immich v4.** The server and ML images default to the `v4` tag. A
+  `release` tag is no longer used, so the next major version is not pulled
+  without notice. Mobile apps must be v3 or newer: update them before the
+  server.
+- **PostgreSQL 19 with VectorChord 1.5.0.** The database image moves from
+  `14-vectorchord0.4.3` to upstream's `19-vectorchord1.5.0`, digest-pinned.
+  This image does not start on an existing PostgreSQL 14-18 data directory:
+  it stops with "A new cluster is not created next to an existing one" and
+  leaves the data untouched. Existing databases are upgraded once with the
+  `19-vectorchord1.5.0-upgrade` image (see Migration). It runs `pg_upgrade`
+  into `<DB_DATA_LOCATION>/19` and moves the old cluster to
+  `<DB_DATA_LOCATION>/14.bak`. It drops the `vchord` extension and its vector
+  indexes from the old cluster first, so `14.bak` alone is not a rollback
+  point; Immich recreates the extension and indexes on its next start. The
+  copy needs free space for a second copy of the database.
+- **Server cache mount.** `immich-server` mounts `CACHE_LOCATION` (default
+  `./cache`) at `/cache`, for reverse geocoding data. The data is re-downloaded
+  when missing; fast local storage is best.
+- **Valkey digest** refreshed for the same `valkey/valkey:9` tag.
+- **Security headers on by default.** `IMMICH_HELMET_FILE` now defaults to
+  `true`: the server sends CSP, HSTS and frame headers. Embedding the web app
+  in a page of another origin and custom map styles from other hosts are
+  blocked until allowed in a custom helmet file.
+- **Layered configuration.** Every system setting can be set with an
+  `IMMICH_CONFIG_*` variable; such settings become read-only in the web UI.
+  `IMMICH_LOG_LEVEL`, `IMMICH_MACHINE_LEARNING_ENABLED` and
+  `IMMICH_MACHINE_LEARNING_URL` are deprecated in favour of
+  `IMMICH_CONFIG_LOGGING_LEVEL`, `IMMICH_CONFIG_MACHINE_LEARNING_ENABLED` and
+  `IMMICH_CONFIG_MACHINE_LEARNING_URLS`; they still work.
+
+Changes to the stack layout (already in place if you ran this stack's v3.4.2
+configuration):
 
 - **Redis replaced with Valkey.** `redis:6.2-alpine` becomes upstream's
   digest-pinned `valkey/valkey:9`. The service keeps the name `redis` and has
@@ -19,13 +54,13 @@ VectorChord-only PostgreSQL image.
   `hwaccel.ml.yml` sets its own hardware-specific tag (`-armnn`, `-cuda`,
   `-rocm`, `-openvino`, `-rknn`; `openvino-wsl` uses `-openvino`). Before,
   `HWACCEL_ML` only added devices and always ran the CPU image.
+  `ML_IMAGE_TAG`, when set, replaces the whole ML tag, suffix included.
 - **New ML backends:** `rocm` (AMD GPU) and `rknn`
   (Rockchip NPU). `openvino` and `openvino-wsl` no longer pass USB devices
   through, and `openvino-wsl` no longer mounts `/dev/dri`, matching upstream.
 - **ML model revision `v2`.** `MACHINE_LEARNING_MODEL_REVISION` defaults to
-  `v2`, as upstream's Compose file does since `v3.4.0` (the application
-  default is still `main`), for lower memory usage and better performance. On
-  first use the ML service downloads the `v2` exports into a `v2/`
+  `v2`, upstream's v4 default, for lower memory usage and better performance.
+  On first use the ML service downloads the `v2` exports into a `v2/`
   subdirectory of each model's cache directory. Set it to `main` to keep the
   old exports.
 - **No published port in the `traefik` variant.** With
@@ -36,15 +71,6 @@ VectorChord-only PostgreSQL image.
   used to apply only with `COMPOSE_VARIANT=traefik`; it now applies in both
   variants, so a value that had no effect in the `default` variant now adds
   its devices. `vaapi-wsl` also gains `/dev/dxg`.
-- **Default tag `v3`.** The server and ML images default to `v3` instead of
-  `release`, so the coming v4 release is not pulled without notice.
-- **Image overrides.** Every image's repository and tag can be overridden:
-  `IMAGE_REPO`, `ML_IMAGE_REPO`, `REDIS_IMAGE_REPO`,
-  `REDIS_IMAGE_TAG`, `DB_IMAGE_REPO` and `DB_IMAGE_TAG`. `IMMICH_VERSION`
-  stays the shared tag for the server and ML images.
-- **PostgreSQL image digest** moves to the current build of the same
-  `14-vectorchord0.4.3` tag; the PostgreSQL and VectorChord versions do not
-  change.
 - **Media mount path.** The upload volume is mounted at `/data` instead of
   `/usr/src/app/upload` (upstream v3 layout). The host-side `UPLOAD_LOCATION`
   is unchanged and no files move. On the first start Immich detects the new
@@ -58,41 +84,71 @@ VectorChord-only PostgreSQL image.
 
 ### Migration
 
-1. Back up the database before the first start: Immich rewrites the stored
-   file paths for the new `/data` mount.
-2. In `.env`, remove `IMMICH_MEDIA_LOCATION` if it is set to
+Steps marked *(old stack)* apply only when coming from the previous
+`release`-tagged configuration of this stack; skip them if you ran its v3.4.2
+configuration.
+
+1. Update the Immich mobile apps to v3 or newer.
+2. Stop the stack (`docker compose down` in `immich/`) and back up the
+   database: copy the whole `DB_DATA_LOCATION` directory while it is stopped.
+   Keep this backup until v4 runs well: the upgrade changes the old cluster
+   too (see above). Make sure the disk holding `DB_DATA_LOCATION` has free
+   space for a second copy of it.
+3. *(old stack)* In `.env`, remove `IMMICH_MEDIA_LOCATION` if it is set to
    `/usr/src/app/upload`. In a `docker-compose.override.yml`, move any mounts
    under `/usr/src/app/upload/...` to `/data/...`.
-3. Check the hardware acceleration settings in `.env`:
+4. *(old stack)* Check the hardware acceleration settings in `.env`:
    - `HWACCEL_TRANSCODING` now takes effect in the `default` variant too.
      Unset it if the host does not have that device or runtime, or the server
      container fails to start.
    - `HWACCEL_ML` now also selects the hardware-specific ML image, which is
      much larger than the CPU image. Unset it if you do not use that backend.
+     If `ML_IMAGE_TAG` carries a suffix (`${IMMICH_VERSION}-cuda`), remove it
+     and let `HWACCEL_ML` pick the image.
    - For `HWACCEL_ML=rocm`, set `VIDEO_GROUP_ID` to the host `video` group
      GID (`getent group video | cut -d: -f3`) if the container cannot open
      `/dev/kfd`.
-4. With `COMPOSE_VARIANT=traefik`, anything that used the host port
-   (`127.0.0.1:2283` by default), such as a backup or sync script on the
+5. *(old stack)* With `COMPOSE_VARIANT=traefik`, anything that used the host
+   port (`127.0.0.1:2283` by default), such as a backup or sync script on the
    host, must go through the Traefik hostname instead, or switch to
    `COMPOSE_VARIANT=default`.
-5. If `.env` sets `IMMICH_VERSION=release`, change it to `v3` or a specific
-   `v3.x.y` release.
-6. Recreate the stack while Immich is idle (no upload or scan jobs running):
+6. In `.env`, set `IMMICH_VERSION=v4` (or a `v4.x.y` release), and set
+   `CACHE_LOCATION` if the server cache should not live in `./cache`. If you
+   override images, use the `IMAGE_REPO`, `ML_IMAGE_REPO`, `REDIS_IMAGE_REPO`
+   and `DB_IMAGE_REPO` names. Remove any `DB_IMAGE_TAG` that points to a
+   PostgreSQL 14 image.
+7. Upgrade the database. Add `DB_IMAGE_TAG=19-vectorchord1.5.0-upgrade` to
+   `.env`, then start only the database and follow its log:
 
    ```shell
    cd immich
    docker compose pull
+   docker compose up -d database
+   docker compose logs -f database
+   ```
+
+   Wait for "Major upgrade 14 -> 19 complete" and "database system is ready
+   to accept connections". If the container stops instead, keep it stopped
+   and read the log: an interrupted upgrade is retried on the next start.
+8. Remove `DB_IMAGE_TAG` from `.env` again and start the whole stack while
+   no clients are uploading:
+
+   ```shell
    docker compose up -d
    ```
 
-   This replaces Redis with Valkey and remounts the media at `/data`. The
-   database keeps its data directory. Check the server log for the file path
-   migration message.
-7. Optional: after the ML service has downloaded the `v2` models, remove the
-   old model files. In `MODEL_CACHE_LOCATION`, each model lives in
-   `<task>/<model>/`. Delete the files there, but keep the `v2/` subdirectory
-   and the other top-level directories.
+   Check the server log: it recreates the vector indexes and, for the old
+   stack, migrates the file paths to `/data`. The ML service downloads the
+   `v2` models on first use, so it needs internet access.
+9. Check search, faces and recent uploads. Then delete
+   `<DB_DATA_LOCATION>/14.bak` and, when you no longer need it, the backup
+   from step 2.
+10. If Immich is embedded in another site or uses custom map styles, allow
+    them in a custom helmet file, or set `IMMICH_HELMET_FILE=false`.
+11. Optional: after the ML service has downloaded the `v2` models, remove the
+    old model files. In `MODEL_CACHE_LOCATION`, each model lives in
+    `<task>/<model>/`. Delete the files there, but keep the `v2/` subdirectory
+    and the other top-level directories.
 
 ## 2026-12-17 - Hindsight 1.x
 

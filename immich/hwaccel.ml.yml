@@ -12,7 +12,7 @@
 
 services:
   armnn:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}-armnn}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}-armnn}'
     devices:
       - /dev/mali0:/dev/mali0
     volumes:
@@ -20,7 +20,7 @@ services:
       - /usr/lib/libmali.so:/usr/lib/libmali.so:ro # Mali driver for your chipset (always required)
 
   rknn:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}-rknn}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}-rknn}'
     security_opt:
       - systempaths=unconfined
       - apparmor=unconfined
@@ -28,10 +28,10 @@ services:
       - /dev/dri:/dev/dri
 
   cpu:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}}'
 
   cuda:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}-cuda}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}-cuda}'
     deploy:
       resources:
         reservations:
@@ -42,7 +42,7 @@ services:
                 - gpu
 
   rocm:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}-rocm}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}-rocm}'
     group_add:
       # Local change: upstream adds the symbolic `video` group, which resolves
       # inside the container and may not match the host GID that owns /dev/kfd.
@@ -55,12 +55,12 @@ services:
       - /dev/kfd:/dev/kfd
 
   openvino:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}-openvino}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}-openvino}'
     devices:
       - /dev/dri:/dev/dri
 
   openvino-wsl:
-    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v3}-openvino}'
+    image: '${ML_IMAGE_REPO:-ghcr.io/immich-app/immich-machine-learning}:${ML_IMAGE_TAG:-${IMMICH_VERSION:-v4}-openvino}'
     devices:
       - /dev/dxg:/dev/dxg
     volumes:

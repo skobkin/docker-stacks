@@ -17,10 +17,12 @@ services:
       file: ./compose.features.yml
       service: "${COMPOSE_VARIANT:-default}"
     container_name: immich_server
-    image: '${IMAGE_REPO:-ghcr.io/immich-app/immich-server}:${IMMICH_VERSION:-v3}'
+    image: '${IMAGE_REPO:-ghcr.io/immich-app/immich-server}:${IMMICH_VERSION:-v4}'
     volumes:
       # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
       - '${UPLOAD_LOCATION:-./upload}:/data'
+      # Ephemeral server cache (reverse geocoding data, re-downloaded when missing); fast local storage is best
+      - '${CACHE_LOCATION:-./cache}:/cache'
       - '/etc/localtime:/etc/localtime:ro'
     env_file:
       -   .env
@@ -49,7 +51,8 @@ services:
     env_file:
       - .env
     environment:
-      # Newer model exports with lower memory usage and better performance (upstream default since v3.4.0)
+      # Newer model exports with lower memory usage and better performance (the v4 default;
+      # set explicitly because the environment variable docs still list `main`)
       MACHINE_LEARNING_MODEL_REVISION: '${MACHINE_LEARNING_MODEL_REVISION:-v2}'
     restart: unless-stopped
     healthcheck:
@@ -62,7 +65,7 @@ services:
 
   redis:
     container_name: immich_redis
-    image: '${REDIS_IMAGE_REPO:-docker.io/valkey/valkey}:${REDIS_IMAGE_TAG:-9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd}'
+    image: '${REDIS_IMAGE_REPO:-docker.io/valkey/valkey}:${REDIS_IMAGE_TAG:-9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7}'
     healthcheck:
       test: redis-cli ping | grep -q PONG || exit 1
     restart: unless-stopped
@@ -74,7 +77,7 @@ services:
 
   database:
     container_name: immich_postgres
-    image: '${DB_IMAGE_REPO:-ghcr.io/immich-app/postgres}:${DB_IMAGE_TAG:-14-vectorchord0.4.3@sha256:dbf18b3ffea4a81434c65b71e20d27203baf903a0275f4341e4c16dfd901fd67}'
+    image: '${DB_IMAGE_REPO:-ghcr.io/immich-app/postgres}:${DB_IMAGE_TAG:-19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3}'
     extends:
       file: 'share_db.yaml'
       service: '${DB_MODE:-internal}' # set to one of [shared, internal]
