@@ -54,9 +54,12 @@ Vega 20, CDNA1 or `gfx1200` build the image from the upstream repository and ove
 `IMAGE_REPO`/`IMAGE_TAG` in `.env` (examples are in `.env.dist`):
 
 ```shell
-git clone https://codeberg.org/StillDeadcode/radiance.git && cd radiance
+git clone -b v2.12.0 https://codeberg.org/StillDeadcode/radiance.git && cd radiance
 docker/build.sh -t 'gfx10-3-generic'
 ```
+
+The script tags the image with the version of the source it builds, so check out the release
+that `IMAGE_TAG` names.
 
 The engine itself starts on any AMD GPU family; the targets only decide which
 hand-tuned kernels are bundled.
@@ -65,8 +68,9 @@ hand-tuned kernels are bundled.
 
 A model is a `.rad` container, an unquantised Hugging Face checkpoint directory, or a
 Hugging Face repo ID. **Radiance cannot load a `.gguf` file**, so the model files of
-[llama-swap](../llama-swap/README.md) cannot be shared between the two stacks: they have to
-be converted or downloaded again.
+[llama-swap](../llama-swap/README.md) cannot be shared between the two stacks: download the
+models again in a format from this page. Most quantised GGUFs cannot be converted either, see
+[Convert a GGUF](#convert-a-gguf).
 
 Prebuilt `.rad` containers are listed in the [model catalog](https://radiance.stilldeadco.de/models/)
 and on Hugging Face. Check the quantisation format before downloading, see
@@ -114,13 +118,11 @@ docker compose run --rm radiance-convert /sources/gemma-4-12B-it \
   -o /models/gemma4-12b-i8g.rad
 ```
 
-LiquidAI d1-2B (decision model, bf16, no recipe; set `model:` to the output path):
-
-```shell
-docker compose run --rm $HFGET radiance-convert LiquidAI/d1-2B /sources/d1-2B
-docker compose run --rm radiance-convert /sources/d1-2B \
-  --set decision.type=d1 -o /models/d1-2b-bf16.rad
-```
+LiquidAI d1-2B cannot be converted from its release directly: `rad-convert` stops with "no
+architecture plugin claims 'lfm3vl'". Use the prebuilt container above. To rebuild it, follow
+the `conversion/` scripts in
+[NeuralNotwerk/d1-2B-Radiance](https://huggingface.co/NeuralNotwerk/d1-2B-Radiance), which
+extract the language model first.
 
 Useful options (`rad-convert --help` and upstream
 [TOOLS.md](https://codeberg.org/StillDeadcode/radiance/src/branch/main/docs/TOOLS.md)):
@@ -135,8 +137,12 @@ Useful options (`rad-convert --help` and upstream
 
 ### Convert a GGUF
 
-`rad-convert` also packs a `.gguf` (or a split one, given by its first part). Point
-`HOST_SOURCES_DIR` at `../llama-swap/models` in `.env` to read the llama-swap GGUFs in place:
+`rad-convert` also packs a `.gguf` (or a split one, given by its first part), but in 2.12.0
+only a few architectures accept quantised GGUFs: Ling 3.0, Hy-Memory and Qwen4 / Qwen3.8-Flash-Next.
+The Gemma and Qwen 3.6 GGUFs of the llama-swap template are refused with "no architecture
+plugin claims ... at quantisation 'gguf_ftype_15'": use a prebuilt container or the Hugging
+Face checkpoint for those. Put a supported file into `./sources` and check it with
+`--plan-only` first:
 
 ```shell
 docker compose run --rm radiance-convert /sources/<model>.gguf -o /models/<model>.rad
@@ -243,10 +249,13 @@ IQ4R-V4 at 32K, where the output matched the reference. Leave `prefill-span-pass
 `defaults:` or the tunable `scheduler:` keys:
 
 ```shell
-docker compose kill -s SIGHUP radiance
+docker compose exec radiance busybox kill -HUP 1
 ```
 
-or `POST /admin/reload` with the key. `POST /admin/reload/check` validates a candidate file
+Do not use `docker compose kill -s SIGHUP`: Docker then treats the container as stopped by
+hand and does not restart it after a crash.
+
+`POST /admin/reload` with the key does the same. `POST /admin/reload/check` validates a candidate file
 without applying it. Changing `server.host`, `server.port`, `cards` or
 `memory.host-floor-mib` needs `docker compose up -d --force-recreate`.
 

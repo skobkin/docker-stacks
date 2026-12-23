@@ -3,15 +3,15 @@
 # Copy this file to radiance.yaml. The server reads it at start; after editing
 # `models:`, `defaults:` or the tunable `scheduler:` keys, apply it without a
 # restart (see README.md):
-#   docker compose kill -s SIGHUP radiance
+#   docker compose exec radiance busybox kill -HUP 1
 # Changing server.host, server.port, cards or memory.host-floor-mib needs a restart.
 #
 # Upstream docs: https://codeberg.org/StillDeadcode/radiance/src/branch/main/docs/GUIDE.md
 #                https://codeberg.org/StillDeadcode/radiance/src/branch/main/docs/MULTIMODEL.md
 #
 # A model is a `.rad` container, an unquantised Hugging Face checkpoint directory,
-# or a Hugging Face repo ID. Radiance cannot load a raw .gguf: convert it with
-# `radiance-convert` (README.md). An entry's name is the model id clients send.
+# or a Hugging Face repo ID. Radiance cannot load a raw .gguf, and
+# converts only a few kinds (README.md). An entry's name is the model id clients send.
 #
 # The entries are sized for an RX 7800 XT (RDNA3 / gfx1101, 16 GiB) in a host with
 # 128 GiB of RAM. None of them has been run on that card: kernel coverage was checked
@@ -82,7 +82,7 @@ models:
     top-k: 64
 
   # --- LiquidAI d1-2B decision model (serves /v1/systemone) ---------------------------
-  # Prebuilt: NeuralNotwerk/d1-2B-Radiance (bf16 and iq8r files), or convert it (README.md).
+  # Prebuilt: NeuralNotwerk/d1-2B-Radiance (bf16 and iq8r files). Download it (README.md).
   d1-2b:
     model: /models/d1-2b/d1-2b-bf16.rad
     tp: 1
