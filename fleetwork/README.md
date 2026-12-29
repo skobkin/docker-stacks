@@ -37,7 +37,7 @@ Give Fleetwork a host name of its own. Over HTTPS the server sends `Strict-Trans
 
 ### Access policy
 
-The router uses `default-access@file` unless `TRAEFIK_ACCESS_POLICY` says otherwise. It must admit the addresses your agents connect from; if it does not, use `public-access@file`.
+The router uses `default-access@file` unless `TRAEFIK_ACCESS_POLICY` says otherwise. It must admit the addresses your agents connect from; if it does not, use `public-access@file`, which exists only after you copy `traefik/config/dynamic/public-access.yml.dist` to `public-access.yml` (see [Access policy](../_docs/traefik.md#access-policy)).
 
 Don't put Authelia or Anubis in front of this router: agents call `/mcp` and `/hooks` with a machine key and cannot complete a browser sign-in or challenge.
 
@@ -53,10 +53,12 @@ docker network inspect traefik -f '{{range $i, $c := .IPAM.Config}}{{if $i}},{{e
 
 Any container on that network can then fake the header and get around the login limits, so this only fits a network shared with trusted stacks.
 
+A wrong or empty value doesn't stop the server. After the first sign-in, `docker compose logs fleetwork` must not show `X-Forwarded-For from an untrusted peer is ignored`; this warning is logged once per start and names the address the server saw. If you are locked out, `docker compose restart fleetwork` clears the login limits.
+
 The stricter option is to trust Traefik's address alone:
 
 1. Pick a free address near the top of the subnet's range, as Docker assigns addresses from the bottom. For `172.18.0.0/16` that could be `172.18.255.250`.
-2. Create `traefik/docker-compose.override.yml`, a local file which is not tracked (if you already have one, add to it):
+2. Create `traefik/docker-compose.override.yml`, a local file which is not tracked (if you already have one, add to it). It isn't ignored either, so add `traefik/docker-compose.override.yml` to `.git/info/exclude` to keep it from being committed or removed by `git clean`; without it Traefik gets a dynamic address again:
 
    ```yaml
    services:
@@ -68,7 +70,7 @@ The stricter option is to trust Traefik's address alone:
 
 3. Run `docker compose up -d` in the `traefik` stack to recreate Traefik, then set `FW_TRUSTED_PROXIES=172.18.255.250` here and run `docker compose up -d` again.
 
-If your Docker version refuses the address with a "user configured subnets" error, the network has to be created with an explicit `--subnet`, which means recreating it with the stacks on it stopped.
+Docker 28 and older refuse the address with a "user configured subnets" error; there the network has to be created with an explicit `--subnet`, which means recreating it with the stacks on it stopped.
 
 ## Without Traefik
 
@@ -80,7 +82,15 @@ FW_PUBLIC_URL=http://localhost:8424
 FW_TRUSTED_PROXIES=
 ```
 
+Keep `TRAEFIK_HOST` set for this variant too, because Compose refuses to render the stack without it.
+
 Plain `http` is accepted for loopback addresses only. Access from other machines needs an HTTPS reverse proxy with WebSocket forwarding.
+
+With your own HTTPS proxy on the host in front of the port, set `FW_PUBLIC_URL` to its `https` address and `FW_TRUSTED_PROXIES` to the gateway of the stack's own network, which is the address the container sees:
+
+```shell
+docker network inspect fleetwork_default -f '{{(index .IPAM.Config 0).Gateway}}'
+```
 
 ## Machine keys
 
@@ -110,4 +120,8 @@ docker compose pull
 docker compose up -d
 ```
 
-The default tag is `latest`. To control upgrades, set `IMAGE_TAG` to an exact release without the leading `v` (release `v0.1.0` is the tag `0.1.0`). There are no rolling major-version tags. After updating the server, [update the client and plugin](https://git.skobk.in/skobkin/fleetwork#updating) on each machine.
+The default tag is `latest`. To control upgrades, set `IMAGE_TAG` to an exact release without the leading `v` (release `v0.1.0` is the tag `0.1.0`). There are no rolling major-version tags.
+
+Database migrations run at startup and an older version refuses a newer database, so going back to an older tag also needs the backup restored. With `latest`, watchtower updates the image without a fresh backup, so keep scheduled backups or pin a tag.
+
+After updating the server, [update the client and plugin](https://git.skobk.in/skobkin/fleetwork#updating) on each machine.
