@@ -92,6 +92,10 @@ With your own HTTPS proxy on the host in front of the port, set `FW_PUBLIC_URL` 
 docker network inspect fleetwork_default -f '{{(index .IPAM.Config 0).Gateway}}'
 ```
 
+The network exists only after the first `docker compose up -d`, so start the stack once, set the gateway and run `docker compose up -d` again. `docker compose down` removes the network, and the next start may give it another subnet: check the gateway again after that.
+
+The proxy must add the visitor's address to `X-Forwarded-For` or overwrite the header with it. nginx by default passes on whatever the visitor sent, which lets anyone fake an address and get around the login limits; there, set `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+
 ## Machine keys
 
 Each machine has its own key, created on the Machines page and shown once. If the web UI is not an option, list and revoke keys from the command line:
