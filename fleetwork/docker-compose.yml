@@ -1,0 +1,28 @@
+# Fleetwork - live plans and status of your Claude Code and Codex sessions
+# https://git.skobk.in/skobkin/fleetwork
+
+services:
+  fleetwork:
+    extends:
+      file: ./compose.features.yml
+      service: "${COMPOSE_VARIANT:-traefik}"
+    image: '${IMAGE_REPO:-skobkin/fleetwork}:${IMAGE_TAG:-latest}'
+    container_name: 'fleetwork'
+    hostname: 'fleetwork'
+    env_file: '.env'
+    volumes:
+      # SQLite database. The image runs as 10001:10001, so the host directory
+      # must be writable by it.
+      - '${HOST_DATA_DIR:-./data}:/data'
+      - '/etc/localtime:/etc/localtime:ro'
+    restart: unless-stopped
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '${LOG_MAX_SIZE:-5m}'
+        max-file: '${LOG_MAX_FILE:-5}'
+
+networks:
+  traefik:
+    external: true
+    name: '${TRAEFIK_NETWORK:-traefik}'

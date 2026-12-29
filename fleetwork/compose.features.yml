@@ -1,0 +1,16 @@
+services:
+  default:
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-8424}:8080/tcp'
+
+  traefik:
+    networks:
+      - default
+      - traefik
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: '${TRAEFIK_NETWORK:-traefik}'
+      traefik.http.routers.fleetwork.rule: 'Host(`${TRAEFIK_HOST:?set TRAEFIK_HOST in .env}`)'
+      traefik.http.routers.fleetwork.entrypoints: '${TRAEFIK_ENTRYPOINT:-websecure}'
+      traefik.http.routers.fleetwork.middlewares: "${TRAEFIK_ACCESS_POLICY:-default-access@file}"
+      traefik.http.services.fleetwork.loadbalancer.server.port: '8080'
