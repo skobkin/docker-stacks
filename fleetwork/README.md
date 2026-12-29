@@ -53,7 +53,11 @@ docker network inspect traefik -f '{{range $i, $c := .IPAM.Config}}{{if $i}},{{e
 
 Any container on that network can then fake the header and get around the login limits, so this only fits a network shared with trusted stacks.
 
-A wrong or empty value doesn't stop the server. After the first sign-in, `docker compose logs fleetwork` must not show `X-Forwarded-For from an untrusted peer is ignored`; this warning is logged once per start and names the address the server saw. If you are locked out, `docker compose restart fleetwork` clears the login limits.
+A wrong or empty value doesn't stop the server. After the first sign-in, `docker compose logs fleetwork` must not show `X-Forwarded-For from an untrusted peer is ignored`; this warning is logged once per start and names the address the server saw.
+
+A missing warning only shows that Traefik is trusted, not that Traefik itself sees the visitors' addresses. Enter a wrong password once from another machine: the `failed login` line in the log must show that machine's address in `client=`. If it shows a Docker gateway or another proxy, all visitors coming that way still share one login limit. This happens when something in front of Traefik hides the address, such as the HTTPS pass-through in [NGINX.md](../traefik/NGINX.md), and has to be fixed there or in Traefik, not in `FW_TRUSTED_PROXIES`.
+
+If you are locked out, `docker compose restart fleetwork` clears the login limits.
 
 The stricter option is to trust Traefik's address alone:
 
