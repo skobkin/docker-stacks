@@ -128,7 +128,7 @@ docker compose pull
 docker compose up -d
 ```
 
-The default tag is `latest`. To control upgrades, set `IMAGE_TAG` to an exact release without the leading `v` (release `v0.1.0` is the tag `0.1.0`). There are no rolling major-version tags.
+The default tag is `latest`. To control upgrades, set `IMAGE_TAG` to an exact release, such as `0.1.0`. There are no rolling major-version tags.
 
 Database migrations run at startup and an older version refuses a newer database, so going back to an older tag also needs the backup restored. With `latest`, watchtower updates the image without a fresh backup, so keep scheduled backups or pin a tag.
 
